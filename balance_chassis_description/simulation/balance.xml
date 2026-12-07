@@ -1,0 +1,112 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="balance_chassis_free_stand">
+  <compiler angle="radian" inertiafromgeom="false" autolimits="true" />
+  <option timestep="0.002" integrator="implicitfast" gravity="0 0 -9.81" solver="Newton" iterations="25" tolerance="1e-8" cone="elliptic" />
+  <visual>
+    <headlight ambient=".4 .4 .4" diffuse=".7 .7 .7" />
+    <global azimuth="140" elevation="-18" />
+  </visual>
+  <default>
+    <joint damping=".025" armature=".00015" />
+    <geom friction=".85 .003 .001" condim="3" solref=".009 1" solimp=".90 .96 .001" />
+    <site size=".001" rgba="0 0 0 0" />
+  </default>
+  <worldbody>
+    <light pos="0 -2 3" dir="0 .35 -1" directional="true" />
+    <geom name="ground" type="plane" size="3 3 .05" rgba=".63 .65 .67 1" contype="1" conaffinity="2" />
+    <body name="base_link" pos="0 0 0.344531023712">
+      <freejoint name="floating_base" />
+      <inertial pos="-0.0152403880357 -0.000154553471304 -0.057382673301" mass="7.09488051132" fullinertia="0.0900913623214 0.0853156734738 0.144352228152 -0.00122042438253 -0.00643860326384 -5.76578328397e-05" />
+      <geom name="base_link_collision_0" type="box" pos="-0.0138150975108 0 -0.0754257142544" euler="0 0 0" group="1" rgba=".42 .53 .6 1" contype="2" conaffinity="1" size="0.239184930921 0.221400007606 0.111574277282" />
+      <geom name="base_link_collision_1" type="box" pos="-0.0251596868038 -0.227683007717 -0.0347505435348" euler="0 0 0" group="1" rgba=".42 .53 .6 1" contype="2" conaffinity="1" size="0.1004999578 0.0496830008924 0.0602494589984" />
+      <geom name="base_link_collision_2" type="box" pos="0.0251597240567 0.227683007717 -0.0347659923136" euler="0 0 0" group="1" rgba=".42 .53 .6 1" contype="2" conaffinity="1" size="0.100499995053 0.0496829934418 0.0602340102196" />
+      <body name="left_thigh" pos="-7.17519303955e-10 0.161040634975 5.80091530367e-15">
+        <joint name="left_rear_hip" type="hinge" axis="0 1 0" range="-0.8 0.8" armature=".0012" damping=".045" />
+        <inertial pos="-0.0896935492354 -0.00916171027815 -0.0441510438549" mass="0.44974796049" fullinertia="0.000809015548775 0.00344599204092 0.00266646349598 3.90809968477e-05 -0.00126085678404 1.92268603539e-05" />
+        <geom name="left_thigh_collision_0" type="cylinder" pos="-0.0954267486769 0 -0.049497329527" euler="0 2.04928743927 3.14159265359" group="1" rgba=".42 .53 .6 1" contype="2" conaffinity="1" size="0.012 0.0954999999691" />
+        <body name="left_shin" pos="-0.190853497354 0 -0.0989946590541">
+          <joint name="left_shin_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+          <inertial pos="0.114196426299 0.0169418019305 -0.0999076781212" mass="0.791758990064" fullinertia="0.00507261613977 0.0111236034411 0.00634526475259 -0.000526334539721 0.0053103608179 0.00046441291781" />
+          <geom name="left_shin_collision_0" type="cylinder" pos="0.0969153889678 0.01955000026 -0.0851375797174" euler="0 2.28171512141 0.199051118193" group="1" rgba=".42 .53 .6 1" contype="2" conaffinity="1" size="0.012 0.118472995708" />
+          <body name="left_wheel" pos="0.193830777936 0.03910000052 -0.170275159435">
+            <joint name="left_wheel" type="hinge" axis="0 1 0" armature=".00015" damping=".002" />
+            <inertial pos="8.63532301761e-06 -0.00104626171315 -8.78679365238e-05" mass="0.451108291547" fullinertia="0.000725668253399 0.00135799504882 0.000727165954999 -8.10015674431e-09 -1.51415966395e-07 6.53131457927e-08" />
+            <geom name="left_wheel_collision_0" type="cylinder" pos="0 0 0" euler="1.57079632679 0 0" group="1" rgba=".14 .15 .17 1" contype="2" conaffinity="1" size="0.075 0.0165" />
+          </body>
+          <site name="left_shin_Q" pos="-0.0366212257107 0 0.0549079762169" />
+        </body>
+        <body name="left_three_hole_rocker" pos="-0.0869936870962 0 -0.0451231469177">
+          <joint name="left_three_hole_rocker_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+          <inertial pos="0.0233873437053 0.00863937615704 -0.0143362305062" mass="0.101113629625" fullinertia="0.000188464461102 0.000352159621431 0.000165380387489 4.56506831298e-12 0.000167238472159 -4.66388284175e-12" />
+          <body name="left_upper_tie" pos="-0.0366212254023 0 0.0549079762169">
+            <joint name="left_upper_tie_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+            <inertial pos="-0.0550657842398 -0.00244062063381 -0.0285623192457" mass="0.0565376503333" fullinertia="1.91438723894e-05 8.40760722857e-05 6.58744940685e-05 1.81080447534e-12 -3.31605674919e-05 9.24769284446e-13" />
+            <site name="left_upper_tie_Q" pos="-0.103859810566 0 -0.0538715121364" />
+          </body>
+          <site name="left_three_hole_rocker_C" pos="0.088350773165 0 -0.0776137936029" />
+        </body>
+      </body>
+      <body name="left_front_crank" pos="-7.17519303955e-10 0.161040634975 5.80091530367e-15">
+        <joint name="left_front_hip" type="hinge" axis="0 1 0" range="-0.8 0.8" armature=".0012" damping=".045" />
+        <inertial pos="0.017960421652 -0.00628937256778 -0.00881759898657" mass="0.168081532594" fullinertia="0.000156646156313 0.000276539208599 0.000266425496262 -4.79775221477e-05 7.10115031191e-05 2.35543768764e-05" />
+        <body name="left_two_hole_coupler" pos="0.0879701378867 0 -0.0431885958732">
+          <joint name="left_two_hole_coupler_joint" type="hinge" axis="0 1 0" range="-2 2" />
+          <inertial pos="-0.0429942882152 -0.00144062687106 -0.0408434540413" mass="0.0566161970123" fullinertia="4.06976359993e-05 8.79962985837e-05 4.79025686859e-05 1.31904712426e-12 -4.19596445447e-05 1.17015461894e-12" />
+          <site name="left_two_hole_coupler_C" pos="-0.0866130518179 0 -0.0795483446474" />
+        </body>
+      </body>
+      <body name="right_thigh" pos="7.17519303521e-10 -0.161040634975 -5.77315972805e-15">
+        <joint name="right_rear_hip" type="hinge" axis="0 1 0" range="-0.8 0.8" armature=".0012" damping=".045" />
+        <inertial pos="-0.0896447893462 0.00916171908302 -0.0442499620923" mass="0.44974796049" fullinertia="0.000811799624143 0.0034459920431 0.00266367941843 -3.90596895294e-05 -0.00126290275131 -1.92699254665e-05" />
+        <geom name="right_thigh_collision_0" type="cylinder" pos="-0.0953720878546 0 -0.049602569069" euler="0 2.05039058559 3.14159265359" group="1" rgba=".42 .53 .6 1" contype="2" conaffinity="1" size="0.012 0.0955" />
+        <body name="right_shin" pos="-0.190744175709 0 -0.0992051381381">
+          <joint name="right_shin_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+          <inertial pos="0.114136110672 -0.0173757314678 -0.0999276269783" mass="0.791758990064" fullinertia="0.00507820137707 0.0111173918598 0.00633768637706 0.000532561505818 0.00530860379255 -0.000469460542812" />
+          <geom name="right_shin_collision_0" type="cylinder" pos="0.0969370257959 -0.019799997765 -0.0851129427868" euler="0 2.28121740405 -0.201484781555" group="1" rgba=".42 .53 .6 1" contype="2" conaffinity="1" size="0.012 0.118510688878" />
+          <body name="right_wheel" pos="0.193874051592 -0.03959999553 -0.170225885574">
+            <joint name="right_wheel" type="hinge" axis="0 1 0" armature=".00015" damping=".002" />
+            <inertial pos="-8.63532301761e-06 0.00104626171315 -8.78679365238e-05" mass="0.451108291547" fullinertia="0.000725668253399 0.00135799504882 0.000727165954999 -8.10015674431e-09 1.51415966395e-07 -6.53131457927e-08" />
+            <geom name="right_wheel_collision_0" type="cylinder" pos="0 0 0" euler="1.57079632679 0 0" group="1" rgba=".14 .15 .17 1" contype="2" conaffinity="1" size="0.075 0.0165" />
+          </body>
+          <site name="right_shin_Q" pos="-0.0366351808271 0 0.0548986659744" />
+        </body>
+        <body name="right_three_hole_rocker" pos="-0.0869438568349 0 -0.0452190862211">
+          <joint name="right_three_hole_rocker_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+          <inertial pos="0.0233909868269 -0.00863936807967 -0.0143302853934" mass="0.101113629625" fullinertia="0.000188379441481 0.000352159621431 0.000165465407111 1.04980102074e-19 0.000167244318113 -1.0406439067e-19" />
+          <body name="right_upper_tie" pos="-0.0366351808271 0 0.0548986659744">
+            <joint name="right_upper_tie_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+            <inertial pos="-0.0550342421795 0.00244063192038 -0.0286230474794" mass="0.0565376503333" fullinertia="1.92170911239e-05 8.40760722857e-05 6.58012753341e-05 1.65574688016e-17 -3.32120374621e-05 8.47950597539e-18" />
+            <site name="right_upper_tie_Q" pos="-0.103800318874 0 -0.053986051917" />
+          </body>
+          <site name="right_three_hole_rocker_C" pos="0.0883704979349 0 -0.0775913338894" />
+        </body>
+      </body>
+      <body name="right_front_crank" pos="7.17519303521e-10 -0.161040634975 -5.77315972805e-15">
+        <joint name="right_front_hip" type="hinge" axis="0 1 0" range="-0.8 0.8" armature=".0012" damping=".045" />
+        <inertial pos="0.0179605647521 0.00628937837045 -0.00881730785986" mass="0.168081532594" fullinertia="0.000156643856927 0.000276539205923 0.000266427798324 4.79779072845e-05 7.10097229806e-05 -2.35536011724e-05" />
+        <body name="right_two_hole_coupler" pos="0.087970838083 0 -0.0431871699347">
+          <joint name="right_two_hole_coupler_joint" type="hinge" axis="0 1 0" range="-2 2" />
+          <inertial pos="-0.0429589355698 0.00144063192032 -0.0408806362654" mass="0.0566161970123" fullinertia="4.07702460934e-05 8.79962985837e-05 4.78299585918e-05 1.20710444728e-17 -4.1965815242e-05 1.07288789745e-17" />
+          <site name="right_two_hole_coupler_C" pos="-0.086544196983 0 -0.0796232501758" />
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <equality>
+    <connect name="left_C_pin" site1="left_two_hole_coupler_C" site2="left_three_hole_rocker_C" solref=".004 1" solimp=".96 .995 .0002" />
+    <connect name="left_Q_pin" site1="left_upper_tie_Q" site2="left_shin_Q" solref=".004 1" solimp=".96 .995 .0002" />
+    <connect name="right_C_pin" site1="right_two_hole_coupler_C" site2="right_three_hole_rocker_C" solref=".004 1" solimp=".96 .995 .0002" />
+    <connect name="right_Q_pin" site1="right_upper_tie_Q" site2="right_shin_Q" solref=".004 1" solimp=".96 .995 .0002" />
+  </equality>
+  <actuator>
+    <motor name="left_front_hip" joint="left_front_hip" gear="1" ctrlrange="-8 8" />
+    <motor name="left_rear_hip" joint="left_rear_hip" gear="1" ctrlrange="-8 8" />
+    <motor name="right_front_hip" joint="right_front_hip" gear="1" ctrlrange="-8 8" />
+    <motor name="right_rear_hip" joint="right_rear_hip" gear="1" ctrlrange="-8 8" />
+    <motor name="left_wheel" joint="left_wheel" gear="1" ctrlrange="-2 2" />
+    <motor name="right_wheel" joint="right_wheel" gear="1" ctrlrange="-2 2" />
+  </actuator>
+  <keyframe>
+    <key name="stand" qpos="0 0 0.43593882950293 0.99999988042803 -2.3116244258927e-07 0.00048902338226059 0 -0.225 0.53894920088998 0 0.53894920088998 -0.53894920088998 0.425 -0.53894920456722 -0.225 0.53904141559218 0 0.53904141559218 -0.53904141559218 0.425 -0.5390414155923" ctrl="5.20032701521 -5.73786683086 5.19662647649 -5.72373522426 0 0" />
+  </keyframe>
+</mujoco>

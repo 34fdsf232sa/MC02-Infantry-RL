@@ -1,0 +1,263 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="balance_full_vehicle_multiscene_mega">
+  <compiler angle="radian" meshdir="../meshes_visual" inertiafromgeom="false" autolimits="true" />
+  <option timestep="0.002" integrator="implicitfast" gravity="0 0 -9.81" solver="Newton" iterations="30" tolerance="1e-8" cone="elliptic" />
+  <visual>
+    <headlight ambient=".42 .42 .42" diffuse=".72 .72 .72" />
+    <global azimuth="140" elevation="-18" />
+  </visual>
+  <default>
+    <joint damping=".025" armature=".00015" />
+    <geom friction=".85 .003 .001" condim="3" solref=".009 1" solimp=".90 .96 .001" />
+    <site size=".001" rgba="0 0 0 0" />
+  </default>
+  <asset>
+    <mesh name="base_link_cad_mesh" file="base_link.stl" />
+    <mesh name="left_thigh_cad_mesh" file="left_thigh.stl" />
+    <mesh name="left_shin_cad_mesh" file="left_shin.stl" />
+    <mesh name="left_wheel_cad_mesh" file="left_wheel.stl" />
+    <mesh name="left_front_crank_cad_mesh" file="left_front_crank.stl" />
+    <mesh name="left_two_hole_coupler_cad_mesh" file="left_two_hole_coupler.stl" />
+    <mesh name="left_three_hole_rocker_cad_mesh" file="left_three_hole_rocker.stl" />
+    <mesh name="left_upper_tie_cad_mesh" file="left_upper_tie.stl" />
+    <mesh name="right_thigh_cad_mesh" file="right_thigh.stl" />
+    <mesh name="right_shin_cad_mesh" file="right_shin.stl" />
+    <mesh name="right_wheel_cad_mesh" file="right_wheel.stl" />
+    <mesh name="right_front_crank_cad_mesh" file="right_front_crank.stl" />
+    <mesh name="right_two_hole_coupler_cad_mesh" file="right_two_hole_coupler.stl" />
+    <mesh name="right_three_hole_rocker_cad_mesh" file="right_three_hole_rocker.stl" />
+    <mesh name="right_upper_tie_cad_mesh" file="right_upper_tie.stl" />
+    <mesh name="gimbal_yaw_link_cad_mesh" file="gimbal_yaw_link.stl" />
+    <mesh name="gimbal_pitch_link_cad_mesh" file="gimbal_pitch_link.stl" />
+    <hfield name="rough_hfield" file="../simulation/rough_hfield.png" size="9.0 9.0 0.0720 0.05" />
+  </asset>
+  <worldbody>
+    <light pos="0 -2 3.5" dir="0 .35 -1" directional="true" />
+    <geom name="ground" type="plane" size="60 60 .05" rgba=".63 .65 .67 1" contype="1" conaffinity="2" />
+    <body name="base_link" pos="0 0 0.3445310237">
+      <freejoint name="floating_base" />
+      <inertial pos="-0.02145159301 -0.002484014385 -0.05215302666" mass="10.68157731" fullinertia="0.1436696536 0.1289823639 0.214283321 -0.002135078141 -0.005458490614 0.001549628049" />
+      <geom name="base_link_visual" type="mesh" mesh="base_link_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.23 0.28 0.35 1" />
+      <geom name="base_link_collision_0" type="box" pos="-0.06970494986 -0.2097783089 -0.1072783396" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.1676657647 0.06758768111 0.1327772439" />
+      <geom name="base_link_collision_1" type="box" pos="-0.05590723455 0.209528327 -0.1004454866" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.1815669537 0.0678376779 0.1259135008" />
+      <geom name="base_link_collision_2" type="box" pos="-0.01381506771 0 -0.06790913641" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.2391849309 0.2214000076 0.1190908551" />
+      <body name="left_thigh" pos="-7.17519304e-10 0.161040635 5.800915304e-15">
+        <joint name="left_rear_hip" type="hinge" axis="0 1 0" range="-0.8 0.8" armature=".0012" damping=".045" />
+        <inertial pos="-0.08969354768 -0.009161708988 -0.04415104358" mass="0.4497479605" fullinertia="0.0008090155388 0.003445992043 0.002666463504 3.908092337e-05 -0.001260856779 1.922682507e-05" />
+        <geom name="left_thigh_visual" type="mesh" mesh="left_thigh_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.7 0.74 0.8 1" />
+        <geom name="left_thigh_collision_0" type="cylinder" pos="-0.09542674868 0 -0.04949732953" euler="0 2.049287439 3.141592654" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.012 0.09549999997" />
+        <body name="left_shin" pos="-0.1908534974 0 -0.09899465905">
+          <joint name="left_shin_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+          <inertial pos="0.1488861992 0.02026733285 -0.1302568756" mass="0.607287239" fullinertia="0.002573133513 0.005538458928 0.00310991522 -0.0002256613444 0.002566220838 0.0002013609719" />
+          <geom name="left_shin_visual" type="mesh" mesh="left_shin_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.66 0.7 0.76 1" />
+          <geom name="left_shin_collision_0" type="cylinder" pos="0.09691538897 0.01955000026 -0.08513757972" euler="0 2.281715121 0.1990511182" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.012 0.1184729957" />
+          <body name="left_wheel" pos="0.1938307779 0.03910000052 -0.1702751594">
+            <joint name="left_wheel" type="hinge" axis="0 1 0" armature=".00015" damping=".002" />
+            <inertial pos="8.635323018e-06 -0.001046261713 -8.786793652e-05" mass="0.4511082915" fullinertia="0.0007256682534 0.001357995049 0.000727165955 -8.100156744e-09 -1.514159664e-07 6.531314579e-08" />
+            <geom name="left_wheel_visual" type="mesh" mesh="left_wheel_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.13 0.14 0.16 1" />
+            <geom name="left_wheel_collision_0" type="cylinder" pos="0 0 0" euler="1.570796327 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.075 0.0165" />
+          </body>
+          <site name="left_gas_spring_bot" pos="0.03497 0.00252 -0.02842" size="0.0045" rgba=".95 .35 .15 1" />
+          <site name="left_shin_Q" pos="-0.03662122571 0 0.05490797622" />
+        </body>
+        <body name="left_three_hole_rocker" pos="-0.0869936871 0 -0.04512314692">
+          <joint name="left_three_hole_rocker_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+          <inertial pos="0.02338734502 0.008639378174 -0.01433622981" mass="0.1011136296" fullinertia="0.000188464455 0.0003521596214 0.0001653803936 -3.195861044e-18 0.0001672384726 3.270120646e-18" />
+          <geom name="left_three_hole_rocker_visual" type="mesh" mesh="left_three_hole_rocker_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.48 0.56 0.66 1" />
+          <body name="left_upper_tie" pos="-0.0366212254 0 0.05490797622">
+            <joint name="left_upper_tie_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+            <inertial pos="-0.05506578397 -0.002440621826 -0.02856231948" mass="0.05653765033" fullinertia="1.914387219e-05 8.407607229e-05 6.587449427e-05 -1.241297735e-18 -3.316056735e-05 -6.333457956e-19" />
+            <geom name="left_upper_tie_visual" type="mesh" mesh="left_upper_tie_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.54 0.6 0.68 1" />
+            <site name="left_upper_tie_Q" pos="-0.1038598106 0 -0.05387151214" />
+          </body>
+          <site name="left_three_hole_rocker_C" pos="0.08835077316 0 -0.0776137936" />
+        </body>
+        <site name="left_gas_spring_top" pos="0.00569 -0.00889 -0.04257" size="0.0045" rgba=".95 .35 .15 1" />
+      </body>
+      <body name="left_front_crank" pos="-7.17519304e-10 0.161040635 5.800915304e-15">
+        <joint name="left_front_hip" type="hinge" axis="0 1 0" range="-0.8 0.8" armature=".0012" damping=".045" />
+        <inertial pos="0.01796042348 -0.006289368276 -0.00881759855" mass="0.1680815326" fullinertia="0.0001566461555 0.0002765392059 0.0002664254997 -4.797752606e-05 7.101149979e-05 2.355437769e-05" />
+        <geom name="left_front_crank_visual" type="mesh" mesh="left_front_crank_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.35 0.56 0.82 1" />
+        <body name="left_two_hole_coupler" pos="0.08797013789 0 -0.04318859587">
+          <joint name="left_two_hole_coupler_joint" type="hinge" axis="0 1 0" range="-2 2" />
+          <inertial pos="-0.04299428557 -0.001440621825 -0.04084345203" mass="0.05661619701" fullinertia="4.069763624e-05 8.799629858e-05 4.790256844e-05 -8.993559482e-19 -4.195964457e-05 -7.972332695e-19" />
+          <geom name="left_two_hole_coupler_visual" type="mesh" mesh="left_two_hole_coupler_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.54 0.6 0.68 1" />
+          <site name="left_two_hole_coupler_C" pos="-0.08661305182 0 -0.07954834465" />
+        </body>
+      </body>
+      <body name="right_thigh" pos="7.175193035e-10 -0.161040635 -5.773159728e-15">
+        <joint name="right_rear_hip" type="hinge" axis="0 1 0" range="-0.8 0.8" armature=".0012" damping=".045" />
+        <inertial pos="-0.08964478935 0.009161719083 -0.04424996209" mass="0.4497479605" fullinertia="0.0008117996241 0.003445992043 0.002663679418 -3.905968953e-05 -0.001262902751 -1.926992547e-05" />
+        <geom name="right_thigh_visual" type="mesh" mesh="right_thigh_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.7 0.74 0.8 1" />
+        <geom name="right_thigh_collision_0" type="cylinder" pos="-0.09537208785 0 -0.04960256907" euler="0 2.050390586 3.141592654" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.012 0.0955" />
+        <body name="right_shin" pos="-0.1907441757 0 -0.09920513814">
+          <joint name="right_shin_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+          <inertial pos="0.1488057231 -0.0207667133 -0.1302808687" mass="0.607287239" fullinertia="0.002575991682 0.005535252177 0.003103893317 0.000226118449 0.002565693275 -0.000201162386" />
+          <geom name="right_shin_visual" type="mesh" mesh="right_shin_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.66 0.7 0.76 1" />
+          <geom name="right_shin_collision_0" type="cylinder" pos="0.0969370258 -0.01979999776 -0.08511294279" euler="0 2.281217404 -0.2014847816" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.012 0.1185106889" />
+          <body name="right_wheel" pos="0.1938740516 -0.03959999553 -0.1702258856">
+            <joint name="right_wheel" type="hinge" axis="0 1 0" armature=".00015" damping=".002" />
+            <inertial pos="-8.635323018e-06 0.001046261713 -8.786793652e-05" mass="0.4511082915" fullinertia="0.0007256682534 0.001357995049 0.000727165955 -8.100156744e-09 1.514159664e-07 -6.531314579e-08" />
+            <geom name="right_wheel_visual" type="mesh" mesh="right_wheel_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.13 0.14 0.16 1" />
+            <geom name="right_wheel_collision_0" type="cylinder" pos="0 0 0" euler="1.570796327 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.075 0.0165" />
+          </body>
+          <site name="right_gas_spring_bot" pos="0.03497 -0.00252 -0.02842" size="0.0045" rgba=".95 .35 .15 1" />
+          <site name="right_shin_Q" pos="-0.03663518083 0 0.05489866597" />
+        </body>
+        <body name="right_three_hole_rocker" pos="-0.08694385683 0 -0.04521908622">
+          <joint name="right_three_hole_rocker_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+          <inertial pos="0.02339098683 -0.00863936808 -0.01433028539" mass="0.1011136296" fullinertia="0.0001883794415 0.0003521596214 0.0001654654071 1.049801021e-19 0.0001672443181 -1.040643907e-19" />
+          <geom name="right_three_hole_rocker_visual" type="mesh" mesh="right_three_hole_rocker_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.48 0.56 0.66 1" />
+          <body name="right_upper_tie" pos="-0.03663518083 0 0.05489866597">
+            <joint name="right_upper_tie_joint" type="hinge" axis="0 1 0" range="-1.6 1.6" />
+            <inertial pos="-0.05503424218 0.00244063192 -0.02862304748" mass="0.05653765033" fullinertia="1.921709112e-05 8.407607229e-05 6.580127533e-05 1.65574688e-17 -3.321203746e-05 8.479505975e-18" />
+            <geom name="right_upper_tie_visual" type="mesh" mesh="right_upper_tie_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.54 0.6 0.68 1" />
+            <site name="right_upper_tie_Q" pos="-0.1038003189 0 -0.05398605192" />
+          </body>
+          <site name="right_three_hole_rocker_C" pos="0.08837049793 0 -0.07759133389" />
+        </body>
+        <site name="right_gas_spring_top" pos="0.00573 0.00889 -0.04256" size="0.0045" rgba=".95 .35 .15 1" />
+      </body>
+      <body name="right_front_crank" pos="7.175193035e-10 -0.161040635 -5.773159728e-15">
+        <joint name="right_front_hip" type="hinge" axis="0 1 0" range="-0.8 0.8" armature=".0012" damping=".045" />
+        <inertial pos="0.01796056475 0.00628937837 -0.00881730786" mass="0.1680815326" fullinertia="0.0001566438569 0.0002765392059 0.0002664277983 4.797790728e-05 7.100972298e-05 -2.355360117e-05" />
+        <geom name="right_front_crank_visual" type="mesh" mesh="right_front_crank_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.35 0.56 0.82 1" />
+        <body name="right_two_hole_coupler" pos="0.08797083808 0 -0.04318716993">
+          <joint name="right_two_hole_coupler_joint" type="hinge" axis="0 1 0" range="-2 2" />
+          <inertial pos="-0.04295893557 0.00144063192 -0.04088063627" mass="0.05661619701" fullinertia="4.077024609e-05 8.799629858e-05 4.782995859e-05 1.207104447e-17 -4.196581524e-05 1.072887897e-17" />
+          <geom name="right_two_hole_coupler_visual" type="mesh" mesh="right_two_hole_coupler_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.54 0.6 0.68 1" />
+          <site name="right_two_hole_coupler_C" pos="-0.08654419698 0 -0.07962325018" />
+        </body>
+      </body>
+      <body name="gimbal_yaw_link" pos="-4.600597193e-05 -2.883566566e-05 0.05115441058">
+        <joint name="gimbal_yaw" type="hinge" axis="0 0 1" armature=".0015" damping=".035" />
+        <inertial pos="-0.01208681777 0.003016248132 0.05680150405" mass="0.3122514396" fullinertia="0.0006347437564 0.0005858310109 0.0002482586774 1.803936737e-05 5.843889983e-05 -2.872852458e-05" />
+        <geom name="gimbal_yaw_link_visual" type="mesh" mesh="gimbal_yaw_link_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.3 0.36 0.44 1" />
+        <geom name="gimbal_yaw_link_collision_0" type="box" pos="-0.006725560874 -0.001865031198 0.08244202286" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.03785957024 0.0483061187 0.08041471243" />
+        <body name="gimbal_pitch_link" pos="0.0044 0.0005 0.107">
+          <joint name="gimbal_pitch" type="hinge" axis="0 1 0" range="-0.38 0.48" armature=".0010" damping=".025" />
+          <inertial pos="0.03777399474 5.10146139e-05 0.04814650695" mass="1.196222386" fullinertia="0.002210266066 0.002359411081 0.001939093534 1.000768605e-06 -0.0002223183227 -1.905104526e-07" />
+          <geom name="gimbal_pitch_link_visual" type="mesh" mesh="gimbal_pitch_link_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.2 0.24 0.3 1" />
+          <geom name="gimbal_pitch_link_collision_0" type="box" pos="0.05862706155 1.347064972e-05 0.05858940631" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.1006294489 0.06468234211 0.07452623546" />
+        </body>
+      </body>
+    </body>
+    <geom name="slope_6deg_up" type="box" pos="7.8096 -10.5000 0.1431" size="1.7500 1.5500 0.0400" euler="0.00000 -0.10472 0.00000" rgba=".45 .59 .67 1" contype="1" conaffinity="2" />
+    <geom name="slope_6deg_top" type="box" pos="10.5000 -10.5000 0.3258" size="0.9500 1.5500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".45 .59 .67 1" contype="1" conaffinity="2" />
+    <geom name="slope_6deg_down" type="box" pos="13.1904 -10.5000 0.1431" size="1.7500 1.5500 0.0400" euler="0.00000 0.10472 0.00000" rgba=".45 .59 .67 1" contype="1" conaffinity="2" />
+    <geom name="slope_8deg_up" type="box" pos="7.8170 -3.5000 0.2039" size="1.7500 1.5500 0.0400" euler="0.00000 -0.13963 0.00000" rgba=".44 .58 .66 1" contype="1" conaffinity="2" />
+    <geom name="slope_8deg_top" type="box" pos="10.5000 -3.5000 0.4471" size="0.9500 1.5500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".44 .58 .66 1" contype="1" conaffinity="2" />
+    <geom name="slope_8deg_down" type="box" pos="13.1830 -3.5000 0.2039" size="1.7500 1.5500 0.0400" euler="0.00000 0.13963 0.00000" rgba=".44 .58 .66 1" contype="1" conaffinity="2" />
+    <geom name="slope_10deg_up" type="box" pos="7.8266 3.5000 0.2645" size="1.7500 1.5500 0.0400" euler="0.00000 -0.17453 0.00000" rgba=".42 .56 .65 1" contype="1" conaffinity="2" />
+    <geom name="slope_10deg_top" type="box" pos="10.5000 3.5000 0.5678" size="0.9500 1.5500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".42 .56 .65 1" contype="1" conaffinity="2" />
+    <geom name="slope_10deg_down" type="box" pos="13.1734 3.5000 0.2645" size="1.7500 1.5500 0.0400" euler="0.00000 0.17453 0.00000" rgba=".42 .56 .65 1" contype="1" conaffinity="2" />
+    <geom name="slope_12deg_up" type="box" pos="7.8382 10.5000 0.3247" size="1.7500 1.5500 0.0400" euler="0.00000 -0.20944 0.00000" rgba=".40 .54 .64 1" contype="1" conaffinity="2" />
+    <geom name="slope_12deg_top" type="box" pos="10.5000 10.5000 0.6877" size="0.9500 1.5500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".40 .54 .64 1" contype="1" conaffinity="2" />
+    <geom name="slope_12deg_down" type="box" pos="13.1618 10.5000 0.3247" size="1.7500 1.5500 0.0400" euler="0.00000 0.20944 0.00000" rgba=".40 .54 .64 1" contype="1" conaffinity="2" />
+    <geom name="slope_14deg_up" type="box" pos="17.8520 -10.5000 0.3846" size="1.7500 1.5500 0.0400" euler="0.00000 -0.24435 0.00000" rgba=".38 .52 .63 1" contype="1" conaffinity="2" />
+    <geom name="slope_14deg_top" type="box" pos="20.5000 -10.5000 0.8067" size="0.9500 1.5500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".38 .52 .63 1" contype="1" conaffinity="2" />
+    <geom name="slope_14deg_down" type="box" pos="23.1480 -10.5000 0.3846" size="1.7500 1.5500 0.0400" euler="0.00000 0.24435 0.00000" rgba=".38 .52 .63 1" contype="1" conaffinity="2" />
+    <geom name="slope_15deg_up" type="box" pos="17.8596 -3.5000 0.4143" size="1.7500 1.5500 0.0400" euler="0.00000 -0.26180 0.00000" rgba=".37 .50 .62 1" contype="1" conaffinity="2" />
+    <geom name="slope_15deg_top" type="box" pos="20.5000 -3.5000 0.8659" size="0.9500 1.5500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".37 .50 .62 1" contype="1" conaffinity="2" />
+    <geom name="slope_15deg_down" type="box" pos="23.1404 -3.5000 0.4143" size="1.7500 1.5500 0.0400" euler="0.00000 0.26180 0.00000" rgba=".37 .50 .62 1" contype="1" conaffinity="2" />
+    <geom name="slope_16deg_up" type="box" pos="17.8678 3.5000 0.4439" size="1.7500 1.5500 0.0400" euler="0.00000 -0.27925 0.00000" rgba=".36 .49 .61 1" contype="1" conaffinity="2" />
+    <geom name="slope_16deg_top" type="box" pos="20.5000 3.5000 0.9247" size="0.9500 1.5500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".36 .49 .61 1" contype="1" conaffinity="2" />
+    <geom name="slope_16deg_down" type="box" pos="23.1322 3.5000 0.4439" size="1.7500 1.5500 0.0400" euler="0.00000 0.27925 0.00000" rgba=".36 .49 .61 1" contype="1" conaffinity="2" />
+    <geom name="slope_18deg_up" type="box" pos="17.8857 10.5000 0.5027" size="1.7500 1.5500 0.0400" euler="0.00000 -0.31416 0.00000" rgba=".34 .47 .60 1" contype="1" conaffinity="2" />
+    <geom name="slope_18deg_top" type="box" pos="20.5000 10.5000 1.0416" size="0.9500 1.5500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".34 .47 .60 1" contype="1" conaffinity="2" />
+    <geom name="slope_18deg_down" type="box" pos="23.1143 10.5000 0.5027" size="1.7500 1.5500 0.0400" euler="0.00000 0.31416 0.00000" rgba=".34 .47 .60 1" contype="1" conaffinity="2" />
+    <geom name="slope_camber_9deg_up" type="box" pos="27.8215 -5.5000 0.2343" size="1.7500 1.5500 0.0400" euler="0.07854 -0.15708 0.00000" rgba=".46 .54 .68 1" contype="1" conaffinity="2" />
+    <geom name="slope_camber_9deg_top" type="box" pos="30.5000 -5.5000 0.5075" size="0.9500 1.5500 0.0400" euler="0.07854 0.00000 0.00000" rgba=".46 .54 .68 1" contype="1" conaffinity="2" />
+    <geom name="slope_camber_9deg_down" type="box" pos="33.1785 -5.5000 0.2343" size="1.7500 1.5500 0.0400" euler="0.07854 0.15708 0.00000" rgba=".46 .54 .68 1" contype="1" conaffinity="2" />
+    <geom name="slope_camber_13deg_up" type="box" pos="27.8449 5.5000 0.3547" size="1.7500 1.5500 0.0400" euler="-0.08727 -0.22689 0.00000" rgba=".43 .51 .66 1" contype="1" conaffinity="2" />
+    <geom name="slope_camber_13deg_top" type="box" pos="30.5000 5.5000 0.7473" size="0.9500 1.5500 0.0400" euler="-0.08727 0.00000 0.00000" rgba=".43 .51 .66 1" contype="1" conaffinity="2" />
+    <geom name="slope_camber_13deg_down" type="box" pos="33.1551 5.5000 0.3547" size="1.7500 1.5500 0.0400" euler="-0.08727 0.22689 0.00000" rgba=".43 .51 .66 1" contype="1" conaffinity="2" />
+    <geom name="curb_25mm" type="box" pos="-9.5000 -10.0000 0.0125" size="0.8500 1.6000 0.0125" euler="0.00000 0.00000 0.00000" rgba=".66 .55 .42 1" contype="1" conaffinity="2" />
+    <geom name="curb_35mm" type="box" pos="-9.5000 -4.5000 0.0175" size="0.8500 1.6000 0.0175" euler="0.00000 0.00000 0.00000" rgba=".66 .55 .42 1" contype="1" conaffinity="2" />
+    <geom name="curb_45mm" type="box" pos="-9.5000 4.5000 0.0225" size="0.8500 1.6000 0.0225" euler="0.00000 0.00000 0.00000" rgba=".66 .55 .42 1" contype="1" conaffinity="2" />
+    <geom name="curb_55mm" type="box" pos="-9.5000 10.0000 0.0275" size="0.8500 1.6000 0.0275" euler="0.00000 0.00000 0.00000" rgba=".66 .55 .42 1" contype="1" conaffinity="2" />
+    <geom name="curb_65mm" type="box" pos="-15.0000 -10.0000 0.0325" size="0.9500 1.6000 0.0325" euler="0.00000 0.00000 0.00000" rgba=".66 .55 .42 1" contype="1" conaffinity="2" />
+    <geom name="curb_75mm" type="box" pos="-15.0000 10.0000 0.0375" size="0.9500 1.6000 0.0375" euler="0.00000 0.00000 0.00000" rgba=".66 .55 .42 1" contype="1" conaffinity="2" />
+    <geom name="pyr_0_t1" type="box" pos="-15.5000 0.0000 0.0150" size="1.9500 1.6500 0.0150" euler="0.00000 0.00000 0.00000" rgba=".69 .53 .39 1" contype="1" conaffinity="2" />
+    <geom name="pyr_0_t2" type="box" pos="-15.5000 0.0000 0.0450" size="1.2500 1.6500 0.0150" euler="0.00000 0.00000 0.00000" rgba=".69 .53 .39 1" contype="1" conaffinity="2" />
+    <geom name="pyr_0_t3" type="box" pos="-15.5000 0.0000 0.0750" size="0.5500 1.6500 0.0150" euler="0.00000 0.00000 0.00000" rgba=".69 .53 .39 1" contype="1" conaffinity="2" />
+    <geom name="pyr_1_t1" type="box" pos="-23.5000 -6.0000 0.0140" size="2.6500 1.6500 0.0140" euler="0.00000 0.00000 0.00000" rgba=".69 .53 .39 1" contype="1" conaffinity="2" />
+    <geom name="pyr_1_t2" type="box" pos="-23.5000 -6.0000 0.0420" size="1.9500 1.6500 0.0140" euler="0.00000 0.00000 0.00000" rgba=".69 .53 .39 1" contype="1" conaffinity="2" />
+    <geom name="pyr_1_t3" type="box" pos="-23.5000 -6.0000 0.0700" size="1.2500 1.6500 0.0140" euler="0.00000 0.00000 0.00000" rgba=".69 .53 .39 1" contype="1" conaffinity="2" />
+    <geom name="pyr_1_t4" type="box" pos="-23.5000 -6.0000 0.0980" size="0.5500 1.6500 0.0140" euler="0.00000 0.00000 0.00000" rgba=".69 .53 .39 1" contype="1" conaffinity="2" />
+    <geom name="pyr_2_t1" type="box" pos="-23.5000 6.0000 0.0160" size="1.9500 1.6500 0.0160" euler="0.00000 0.00000 0.00000" rgba=".69 .53 .39 1" contype="1" conaffinity="2" />
+    <geom name="pyr_2_t2" type="box" pos="-23.5000 6.0000 0.0480" size="1.2500 1.6500 0.0160" euler="0.00000 0.00000 0.00000" rgba=".69 .53 .39 1" contype="1" conaffinity="2" />
+    <geom name="pyr_2_t3" type="box" pos="-23.5000 6.0000 0.0800" size="0.5500 1.6500 0.0160" euler="0.00000 0.00000 0.00000" rgba=".69 .53 .39 1" contype="1" conaffinity="2" />
+    <geom name="rumble_0_0" type="box" pos="-31.2500 -8.5000 0.0120" size="0.1400 1.4500 0.0120" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_0_1" type="box" pos="-30.5500 -8.5000 0.0120" size="0.1400 1.4500 0.0120" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_0_2" type="box" pos="-29.8500 -8.5000 0.0120" size="0.1400 1.4500 0.0120" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_0_3" type="box" pos="-29.1500 -8.5000 0.0120" size="0.1400 1.4500 0.0120" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_0_4" type="box" pos="-28.4500 -8.5000 0.0120" size="0.1400 1.4500 0.0120" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_0_5" type="box" pos="-27.7500 -8.5000 0.0120" size="0.1400 1.4500 0.0120" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_1_0" type="box" pos="-31.2500 0.0000 0.0160" size="0.1400 1.4500 0.0160" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_1_1" type="box" pos="-30.5500 0.0000 0.0160" size="0.1400 1.4500 0.0160" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_1_2" type="box" pos="-29.8500 0.0000 0.0160" size="0.1400 1.4500 0.0160" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_1_3" type="box" pos="-29.1500 0.0000 0.0160" size="0.1400 1.4500 0.0160" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_1_4" type="box" pos="-28.4500 0.0000 0.0160" size="0.1400 1.4500 0.0160" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="rumble_1_5" type="box" pos="-27.7500 0.0000 0.0160" size="0.1400 1.4500 0.0160" euler="0.00000 0.00000 0.00000" rgba=".62 .49 .37 1" contype="1" conaffinity="2" />
+    <geom name="asym_pad_0" type="box" pos="-31.5000 8.7400 0.0175" size="0.3600 0.2800 0.0175" euler="0.00000 0.00000 0.00000" rgba=".72 .56 .40 1" contype="1" conaffinity="2" />
+    <geom name="asym_pad_1" type="box" pos="-30.5500 8.2600 0.0225" size="0.3600 0.2800 0.0225" euler="0.00000 0.00000 0.00000" rgba=".72 .56 .40 1" contype="1" conaffinity="2" />
+    <geom name="asym_pad_2" type="box" pos="-29.6000 8.7400 0.0175" size="0.3600 0.2800 0.0175" euler="0.00000 0.00000 0.00000" rgba=".72 .56 .40 1" contype="1" conaffinity="2" />
+    <geom name="asym_pad_3" type="box" pos="-28.6500 8.2600 0.0225" size="0.3600 0.2800 0.0225" euler="0.00000 0.00000 0.00000" rgba=".72 .56 .40 1" contype="1" conaffinity="2" />
+    <geom name="asym_pad_4" type="box" pos="-27.7000 8.7400 0.0175" size="0.3600 0.2800 0.0175" euler="0.00000 0.00000 0.00000" rgba=".72 .56 .40 1" contype="1" conaffinity="2" />
+    <geom name="rough_terrain" type="hfield" hfield="rough_hfield" pos="0.0 20.0 0.0" rgba=".53 .60 .48 1" contype="1" conaffinity="2" />
+    <geom name="fort_plateau" type="box" pos="0.0000 -20.0000 0.2767" size="1.3000 1.3000 0.2767" euler="0.00000 0.00000 0.00000" rgba=".48 .53 .62 1" contype="1" conaffinity="2" />
+    <geom name="fort_island_tier" type="box" pos="0.0000 -20.0000 0.5733" size="0.6000 0.6000 0.0200" euler="0.00000 0.00000 0.00000" rgba=".58 .60 .68 1" contype="1" conaffinity="2" />
+    <geom name="fort_ramp_w" type="box" pos="-2.7234 -20.0000 0.2374" size="1.4500 1.1500 0.0400" euler="0.00000 -0.19199 0.00000" rgba=".46 .55 .65 1" contype="1" conaffinity="2" />
+    <geom name="fort_ramp_e" type="box" pos="2.7234 -20.0000 0.2374" size="1.4500 1.1500 0.0400" euler="0.00000 0.19199 0.00000" rgba=".46 .55 .65 1" contype="1" conaffinity="2" />
+    <geom name="fort_ramp_s" type="box" pos="0.0000 -22.7234 0.2374" size="1.1500 1.4500 0.0400" euler="0.19199 0.00000 0.00000" rgba=".46 .55 .65 1" contype="1" conaffinity="2" />
+    <geom name="fort_ramp_n" type="box" pos="0.0000 -17.2766 0.2374" size="1.1500 1.4500 0.0400" euler="-0.19199 0.00000 0.00000" rgba=".46 .55 .65 1" contype="1" conaffinity="2" />
+    <geom name="hybrid_ramp_up" type="box" pos="-12.5795 -20.0000 0.2000" size="1.3500 1.3500 0.0350" euler="0.00000 -0.17453 0.00000" rgba=".52 .56 .66 1" contype="1" conaffinity="2" />
+    <geom name="hybrid_top" type="box" pos="-10.5000 -20.0000 0.2344" size="0.7500 1.3500 0.2344" euler="0.00000 0.00000 0.00000" rgba=".52 .56 .66 1" contype="1" conaffinity="2" />
+    <geom name="hybrid_stair_0" type="box" pos="-9.4000 -20.0000 0.1758" size="0.3500 1.3500 0.1758" euler="0.00000 0.00000 0.00000" rgba=".64 .54 .46 1" contype="1" conaffinity="2" />
+    <geom name="hybrid_stair_1" type="box" pos="-8.7000 -20.0000 0.1172" size="0.3500 1.3500 0.1172" euler="0.00000 0.00000 0.00000" rgba=".64 .54 .46 1" contype="1" conaffinity="2" />
+    <geom name="hybrid_stair_2" type="box" pos="-8.0000 -20.0000 0.0586" size="0.3500 1.3500 0.0586" euler="0.00000 0.00000 0.00000" rgba=".64 .54 .46 1" contype="1" conaffinity="2" />
+    <geom name="wave_0_up" type="box" pos="6.1581 -20.0000 0.0843" size="0.9500 1.3500 0.0400" euler="0.00000 -0.13090 0.00000" rgba=".50 .58 .64 1" contype="1" conaffinity="2" />
+    <geom name="wave_0_top" type="box" pos="7.5000 -20.0000 0.2080" size="0.4000 1.3500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".50 .58 .64 1" contype="1" conaffinity="2" />
+    <geom name="wave_0_down" type="box" pos="8.8419 -20.0000 0.0843" size="0.9500 1.3500 0.0400" euler="0.00000 0.13090 0.00000" rgba=".50 .58 .64 1" contype="1" conaffinity="2" />
+    <geom name="wave_1_up" type="box" pos="10.4617 -20.0000 0.1091" size="0.9500 1.3500 0.0400" euler="0.00000 -0.15708 0.00000" rgba=".50 .58 .64 1" contype="1" conaffinity="2" />
+    <geom name="wave_1_top" type="box" pos="11.8000 -20.0000 0.2572" size="0.4000 1.3500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".50 .58 .64 1" contype="1" conaffinity="2" />
+    <geom name="wave_1_down" type="box" pos="13.1383 -20.0000 0.1091" size="0.9500 1.3500 0.0400" euler="0.00000 0.15708 0.00000" rgba=".50 .58 .64 1" contype="1" conaffinity="2" />
+    <geom name="wave_2_up" type="box" pos="14.7581 -20.0000 0.0843" size="0.9500 1.3500 0.0400" euler="0.00000 -0.13090 0.00000" rgba=".50 .58 .64 1" contype="1" conaffinity="2" />
+    <geom name="wave_2_top" type="box" pos="16.1000 -20.0000 0.2080" size="0.4000 1.3500 0.0400" euler="0.00000 0.00000 0.00000" rgba=".50 .58 .64 1" contype="1" conaffinity="2" />
+    <geom name="wave_2_down" type="box" pos="17.4419 -20.0000 0.0843" size="0.9500 1.3500 0.0400" euler="0.00000 0.13090 0.00000" rgba=".50 .58 .64 1" contype="1" conaffinity="2" />
+    <geom name="mixed_lane_curb_0" type="box" pos="-6.0000 -12.0000 0.0175" size="0.4500 1.6500 0.0175" euler="0.00000 0.00000 0.00000" rgba=".58 .50 .58 1" contype="1" conaffinity="2" />
+    <geom name="mixed_lane_curb_1" type="box" pos="-2.0000 -12.0000 0.0250" size="0.4500 1.6500 0.0250" euler="0.00000 0.00000 0.00000" rgba=".58 .50 .58 1" contype="1" conaffinity="2" />
+    <geom name="mixed_lane_curb_2" type="box" pos="2.0000 -12.0000 0.0200" size="0.4500 1.6500 0.0200" euler="0.00000 0.00000 0.00000" rgba=".58 .50 .58 1" contype="1" conaffinity="2" />
+    <geom name="mixed_lane_curb_3" type="box" pos="6.0000 -12.0000 0.0300" size="0.4500 1.6500 0.0300" euler="0.00000 0.00000 0.00000" rgba=".58 .50 .58 1" contype="1" conaffinity="2" />
+  </worldbody>
+  <equality>
+    <connect name="left_C_pin" site1="left_two_hole_coupler_C" site2="left_three_hole_rocker_C" solref=".004 1" solimp=".96 .995 .0002" />
+    <connect name="left_Q_pin" site1="left_upper_tie_Q" site2="left_shin_Q" solref=".004 1" solimp=".96 .995 .0002" />
+    <connect name="right_C_pin" site1="right_two_hole_coupler_C" site2="right_three_hole_rocker_C" solref=".004 1" solimp=".96 .995 .0002" />
+    <connect name="right_Q_pin" site1="right_upper_tie_Q" site2="right_shin_Q" solref=".004 1" solimp=".96 .995 .0002" />
+  </equality>
+  <tendon>
+    <spatial name="left_gas_spring" stiffness="600.0000" damping="12.0" springlength="0.62331" limited="true" range="0.1650 0.2500" width="0.0055" rgba=".92 .36 .14 1">
+      <site site="left_gas_spring_top" />
+      <site site="left_gas_spring_bot" />
+    </spatial>
+    <spatial name="right_gas_spring" stiffness="600.0000" damping="12.0" springlength="0.62331" limited="true" range="0.1650 0.2500" width="0.0055" rgba=".92 .36 .14 1">
+      <site site="right_gas_spring_top" />
+      <site site="right_gas_spring_bot" />
+    </spatial>
+  </tendon>
+  <actuator>
+    <motor name="left_front_hip" joint="left_front_hip" gear="1" ctrlrange="-32 32" />
+    <motor name="left_rear_hip" joint="left_rear_hip" gear="1" ctrlrange="-32 32" />
+    <motor name="right_front_hip" joint="right_front_hip" gear="1" ctrlrange="-32 32" />
+    <motor name="right_rear_hip" joint="right_rear_hip" gear="1" ctrlrange="-32 32" />
+    <motor name="left_wheel" joint="left_wheel" gear="1" ctrlrange="-4.5 4.5" />
+    <motor name="right_wheel" joint="right_wheel" gear="1" ctrlrange="-4.5 4.5" />
+    <motor name="gimbal_yaw" joint="gimbal_yaw" gear="1" ctrlrange="-3 3" />
+    <motor name="gimbal_pitch" joint="gimbal_pitch" gear="1" ctrlrange="-6 6" />
+  </actuator>
+  <keyframe>
+    <key name="stand" qpos="0.021691623917 0 0.436871074497 0.999896527545 0 -0.0143852078289 0 -0.225684608402 0.542200807804 -0.00377719667387 0.539927521891 -0.540521186656 0.424639300361 -0.53916113455 -0.225222756042 0.541376298796 -0.00344349860676 0.539101838102 -0.539700308411 0.424156987227 -0.538483398364 -9.47186115356e-06 -0.000241881546333" ctrl="-1.180917208 0.3529525342 -0.7097742654 -0.1782845381 0 0 0.006474538994 -0.4502987648" />
+  </keyframe>
+</mujoco>

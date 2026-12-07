@@ -1,0 +1,4 @@
+balance_full_vehicle_description/meshes/base_link.stl filter=lfs diff=lfs merge=lfs -text
+balance_full_vehicle_description/meshes/gimbal_yaw_link.stl filter=lfs diff=lfs merge=lfs -text
+balance_chassis_description/meshes/base_link.stl filter=lfs diff=lfs merge=lfs -text
+*.sh text eol=lf

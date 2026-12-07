@@ -1,0 +1,31 @@
+{
+  "episodes": 80,
+  "duration_mean": 9.442,
+  "full_episode_fraction": 0.925,
+  "return_mean": 460.28496349957425,
+  "vx_err_mean": 0.31988265845605013,
+  "wz_err_mean": 0.25395935200570574,
+  "h_err_mean": 0.019810109614497584,
+  "per_zone": {
+    "flat": {
+      "episodes": 16,
+      "success_rate": 1.0
+    },
+    "slopes": {
+      "episodes": 13,
+      "success_rate": 0.8461538461538461
+    },
+    "steps": {
+      "episodes": 16,
+      "success_rate": 0.9375
+    },
+    "rough": {
+      "episodes": 18,
+      "success_rate": 1.0
+    },
+    "mixed": {
+      "episodes": 17,
+      "success_rate": 0.8235294117647058
+    }
+  }
+}

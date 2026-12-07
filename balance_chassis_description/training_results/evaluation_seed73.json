@@ -1,0 +1,28 @@
+{
+  "episodes": 24,
+  "standing_seconds_mean": 5.0,
+  "standing_seconds_min": 5.0,
+  "full_episode_fraction": 1.0,
+  "return_mean": 248.70696399112543,
+  "episodes_reaching_push": 24,
+  "solver_errors": 0,
+  "hip_differential_stops": 0,
+  "requested_output_rms_Nm": [
+    5.1032283624978545,
+    5.73429860217729,
+    5.279897180938109,
+    5.738139227967602,
+    0.02134192793174428,
+    0.0276838149492987
+  ],
+  "at_torque_cap_fraction": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "max_episode_seconds": 5.0,
+  "seed": 100076
+}

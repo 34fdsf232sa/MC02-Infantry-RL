@@ -1,0 +1,37 @@
+{
+  "episodes": 150,
+  "duration_mean": 9.934533333333334,
+  "full_episode_fraction": 0.9933333333333333,
+  "return_mean": 539.1872753874522,
+  "vx_err_mean": 0.15083336384898763,
+  "wz_err_mean": 0.2650980714209149,
+  "h_err_mean": 0.028994904122718903,
+  "per_zone": {
+    "flat": {
+      "episodes": 27,
+      "success_rate": 1.0
+    },
+    "slopes": {
+      "episodes": 31,
+      "success_rate": 1.0
+    },
+    "steps": {
+      "episodes": 24,
+      "success_rate": 1.0
+    },
+    "rough": {
+      "episodes": 36,
+      "success_rate": 1.0
+    },
+    "mixed": {
+      "episodes": 32,
+      "success_rate": 0.96875
+    }
+  },
+  "worker": "full_vehicle_main_s17",
+  "checkpoint_update": 0,
+  "checkpoint_step": 31588352,
+  "selection_score": 0.9973333333333334,
+  "onnx_max_abs_diff": 4.470348358154297e-07,
+  "jit_max_abs_diff": 0.0
+}

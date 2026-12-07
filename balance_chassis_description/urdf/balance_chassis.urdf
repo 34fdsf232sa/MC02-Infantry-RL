@@ -1,0 +1,393 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="balance_chassis">
+  <link name="base_link">
+    <inertial>
+      <origin xyz="-0.0152403880357 -0.000154553471304 -0.057382673301" rpy="0 0 0" />
+      <mass value="7.09488051132" />
+      <inertia ixx="0.0900913623214" ixy="-0.00122042438253" ixz="-0.00643860326384" iyy="0.0853156734738" iyz="-5.76578328397e-05" izz="0.144352228152" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/base_link.stl" />
+      </geometry>
+      <material name="base_link_material">
+        <color rgba="0.23999999999999999 0.28000000000000003 0.32000000000000001 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.013815097510814667 0 -0.075425714254379272" rpy="0 0 0" />
+      <geometry>
+        <box size="0.47836986184120178 0.44280001521110535 0.22314855456352234" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.025159686803817749 -0.22768300771713257 -0.034750543534755707" rpy="0 0 0" />
+      <geometry>
+        <box size="0.200999915599823 0.099366001784801483 0.12049891799688339" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.025159724056720734 0.22768300771713257 -0.034765992313623428" rpy="0 0 0" />
+      <geometry>
+        <box size="0.20099999010562897 0.099365986883640289 0.12046802043914795" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_thigh">
+    <inertial>
+      <origin xyz="-0.089693549235396991 -0.0091617102781470783 -0.044151043854944484" rpy="0 0 0" />
+      <mass value="0.44974796049012322" />
+      <inertia ixx="0.00080901554877451959" ixy="3.9080996847727002E-05" ixz="-0.0012608567840398468" iyy="0.0034459920409212605" iyz="1.9226860353867571E-05" izz="0.0026664634959799589" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/left_thigh.stl" />
+      </geometry>
+      <material name="left_thigh_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.095426748676874493 0 -0.049497329527025152" rpy="0 2.0492874392730025 3.1415926535897931" />
+      <geometry>
+        <cylinder radius="0.012" length="0.19099999993810496" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_shin">
+    <inertial>
+      <origin xyz="0.1141964262993192 0.016941801930459823 -0.099907678121163329" rpy="0 0 0" />
+      <mass value="0.7917589900635138" />
+      <inertia ixx="0.0050726161397672059" ixy="-0.00052633453972073191" ixz="0.0053103608179001964" iyy="0.011123603441077509" iyz="0.00046441291781029861" izz="0.0063452647525881496" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/left_shin.stl" />
+      </geometry>
+      <material name="left_shin_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0.096915388967779834 0.019550000260000006 -0.08513757971744669" rpy="0 2.2817151214134337 0.19905111819250032" />
+      <geometry>
+        <cylinder radius="0.012" length="0.23694599141651251" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_wheel">
+    <inertial>
+      <origin xyz="8.6353230176127183E-06 -0.0010462617131456293 -8.7867936523818407E-05" rpy="0 0 0" />
+      <mass value="0.45110829154694976" />
+      <inertia ixx="0.00072566825339929857" ixy="-8.1001567443089503E-09" ixz="-1.5141596639500285E-07" iyy="0.0013579950488231617" iyz="6.5313145792733457E-08" izz="0.00072716595499948584" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/left_wheel.stl" />
+      </geometry>
+      <material name="left_wheel_material">
+        <color rgba="0.14999999999999999 0.17000000000000001 0.17999999999999999 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707963267948966 0 0" />
+      <geometry>
+        <cylinder radius="0.074999999999999997" length="0.033000000000000002" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_front_crank">
+    <inertial>
+      <origin xyz="0.017960421652040866 -0.0062893725677776137 -0.0088175989865697576" rpy="0 0 0" />
+      <mass value="0.16808153259417807" />
+      <inertia ixx="0.00015664615631344207" ixy="-4.7977522147714163E-05" ixz="7.1011503119095879E-05" iyy="0.00027653920859943277" iyz="2.355437687636969E-05" izz="0.00026642549626230234" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/left_front_crank.stl" />
+      </geometry>
+      <material name="left_front_crank_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="left_two_hole_coupler">
+    <inertial>
+      <origin xyz="-0.042994288215241275 -0.0014406268710577541 -0.040843454041325208" rpy="0 0 0" />
+      <mass value="0.056616197012253476" />
+      <inertia ixx="4.0697635999268936E-05" ixy="1.3190471242556621E-12" ixz="-4.195964454467006E-05" iyy="8.7996298583733776E-05" iyz="1.1701546189400008E-12" izz="4.7902568685929554E-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/left_two_hole_coupler.stl" />
+      </geometry>
+      <material name="left_two_hole_coupler_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="left_three_hole_rocker">
+    <inertial>
+      <origin xyz="0.02338734370526678 0.0086393761570410788 -0.01433623050620788" rpy="0 0 0" />
+      <mass value="0.1011136296253884" />
+      <inertia ixx="0.0001884644611019384" ixy="4.5650683129815567E-12" ixz="0.00016723847215932471" iyy="0.00035215962143101721" iyz="-4.663882841748756E-12" izz="0.0001653803874894999" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/left_three_hole_rocker.stl" />
+      </geometry>
+      <material name="left_three_hole_rocker_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="left_upper_tie">
+    <inertial>
+      <origin xyz="-0.055065784239846968 -0.0024406206338092595 -0.02856231924568358" rpy="0 0 0" />
+      <mass value="0.056537650333274313" />
+      <inertia ixx="1.9143872389414007E-05" ixy="1.8108044753356407E-12" ixz="-3.3160567491931784E-05" iyy="8.4076072285687838E-05" iyz="9.2476928444624476E-13" izz="6.5874494068495629E-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/left_upper_tie.stl" />
+      </geometry>
+      <material name="left_upper_tie_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_thigh">
+    <inertial>
+      <origin xyz="-0.089644789346196976 0.0091617190830203966 -0.044249962092265081" rpy="0 0 0" />
+      <mass value="0.44974796049012278" />
+      <inertia ixx="0.000811799624143294" ixy="-3.9059689529353787E-05" ixz="-0.0012629027513062884" iyy="0.0034459920431009171" iyz="-1.9269925466515117E-05" izz="0.0026636794184313555" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/right_thigh.stl" />
+      </geometry>
+      <material name="right_thigh_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.095372087854607976 0 -0.049602569069048322" rpy="0 2.0503905855919862 3.1415926535897931" />
+      <geometry>
+        <cylinder radius="0.012" length="0.19099999999996994" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_shin">
+    <inertial>
+      <origin xyz="0.11413611067182436 -0.017375731467845091 -0.099927626978267681" rpy="0 0 0" />
+      <mass value="0.7917589900635138" />
+      <inertia ixx="0.0050782013770704617" ixy="0.00053256150581834053" ixz="0.005308603792553465" iyy="0.011117391859825208" iyz="-0.00046946054281164166" izz="0.0063376863770595645" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/right_shin.stl" />
+      </geometry>
+      <material name="right_shin_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0.096937025795949025 -0.019799997764999994 -0.085112942786838772" rpy="0 2.281217404051608 -0.20148478155513985" />
+      <geometry>
+        <cylinder radius="0.012" length="0.23702137775664414" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_wheel">
+    <inertial>
+      <origin xyz="-8.6353230176127183E-06 0.0010462617131456241 -8.7867936523818407E-05" rpy="0 0 0" />
+      <mass value="0.45110829154694976" />
+      <inertia ixx="0.00072566825339929846" ixy="-8.1001567443089305E-09" ixz="1.5141596639500285E-07" iyy="0.0013579950488231617" iyz="-6.5313145792733259E-08" izz="0.00072716595499948584" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/right_wheel.stl" />
+      </geometry>
+      <material name="right_wheel_material">
+        <color rgba="0.14999999999999999 0.17000000000000001 0.17999999999999999 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707963267948966 0 0" />
+      <geometry>
+        <cylinder radius="0.074999999999999997" length="0.033000000000000002" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_front_crank">
+    <inertial>
+      <origin xyz="0.01796056475206035 0.0062893783704463767 -0.0088173078598628839" rpy="0 0 0" />
+      <mass value="0.16808153259417807" />
+      <inertia ixx="0.00015664385692726348" ixy="4.7977907284528815E-05" ixz="7.1009722980638841E-05" iyy="0.00027653920592348634" iyz="-2.3553601172362152E-05" izz="0.00026642779832445154" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/right_front_crank.stl" />
+      </geometry>
+      <material name="right_front_crank_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_two_hole_coupler">
+    <inertial>
+      <origin xyz="-0.042958935569752985 0.0014406319203196793 -0.040880636265438017" rpy="0 0 0" />
+      <mass value="0.056616197012253497" />
+      <inertia ixx="4.0770246093388151E-05" ixy="1.2071044472800665E-17" ixz="-4.1965815242048574E-05" iyy="8.7996298583734806E-05" iyz="1.0728878974520955E-17" izz="4.7829958591809302E-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/right_two_hole_coupler.stl" />
+      </geometry>
+      <material name="right_two_hole_coupler_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_three_hole_rocker">
+    <inertial>
+      <origin xyz="0.023390986826944141 -0.0086393680796664207 -0.014330285393353459" rpy="0 0 0" />
+      <mass value="0.10111362962538839" />
+      <inertia ixx="0.00018837944148061147" ixy="1.0498010207354592E-19" ixz="0.00016724431811289273" iyy="0.00035215962143101738" iyz="-1.0406439066958609E-19" izz="0.00016546540711082671" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/right_three_hole_rocker.stl" />
+      </geometry>
+      <material name="right_three_hole_rocker_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+  </link>
+  <link name="right_upper_tie">
+    <inertial>
+      <origin xyz="-0.05503424217954099 0.0024406319203765792 -0.02862304747941213" rpy="0 0 0" />
+      <mass value="0.056537650333274313" />
+      <inertia ixx="1.9217091123855341E-05" ixy="1.6557468801626279E-17" ixz="-3.3212037462084317E-05" iyy="8.4076072285687851E-05" iyz="8.4795059753932963E-18" izz="6.5801275334054251E-05" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://balance_chassis_description/meshes/right_upper_tie.stl" />
+      </geometry>
+      <material name="right_upper_tie_material">
+        <color rgba="0.53000000000000003 0.58999999999999997 0.63 1" />
+      </material>
+    </visual>
+  </link>
+  <joint name="left_rear_hip" type="revolute">
+    <parent link="base_link" />
+    <child link="left_thigh" />
+    <origin xyz="-7.1751930395477781E-10 0.16104063497499999 5.8009153036664429E-15" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.8" upper="0.8" effort="8" velocity="8" />
+  </joint>
+  <joint name="left_shin_joint" type="revolute">
+    <parent link="left_thigh" />
+    <child link="left_shin" />
+    <origin xyz="-0.19085349735374899 0 -0.098994659054050305" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.6000000000000001" upper="1.6000000000000001" effort="0" velocity="18" />
+  </joint>
+  <joint name="left_wheel" type="continuous">
+    <parent link="left_shin" />
+    <child link="left_wheel" />
+    <origin xyz="0.19383077793555967 0.039100000520000011 -0.17027515943489338" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+  </joint>
+  <joint name="left_front_hip" type="revolute">
+    <parent link="base_link" />
+    <child link="left_front_crank" />
+    <origin xyz="-7.1751930395477781E-10 0.16104063497499999 5.8009153036664429E-15" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.8" upper="0.8" effort="8" velocity="8" />
+  </joint>
+  <joint name="left_two_hole_coupler_joint" type="revolute">
+    <parent link="left_front_crank" />
+    <child link="left_two_hole_coupler" />
+    <origin xyz="0.08797013788673462 0 -0.04318859587315256" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-2" upper="2" effort="0" velocity="18" />
+  </joint>
+  <joint name="left_three_hole_rocker_joint" type="revolute">
+    <parent link="left_thigh" />
+    <child link="left_three_hole_rocker" />
+    <origin xyz="-0.086993687096176844 0 -0.045123146917660131" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.6000000000000001" upper="1.6000000000000001" effort="0" velocity="18" />
+  </joint>
+  <joint name="left_upper_tie_joint" type="revolute">
+    <parent link="left_three_hole_rocker" />
+    <child link="left_upper_tie" />
+    <origin xyz="-0.036621225402298216 0 0.054907976216938895" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.6000000000000001" upper="1.6000000000000001" effort="0" velocity="18" />
+  </joint>
+  <joint name="right_rear_hip" type="revolute">
+    <parent link="base_link" />
+    <child link="right_thigh" />
+    <origin xyz="7.1751930352109694E-10 -0.16104063497499999 -5.773159728050814E-15" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.8" upper="0.8" effort="8" velocity="8" />
+  </joint>
+  <joint name="right_shin_joint" type="revolute">
+    <parent link="right_thigh" />
+    <child link="right_shin" />
+    <origin xyz="-0.19074417570921595 0 -0.099205138138096643" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.6000000000000001" upper="1.6000000000000001" effort="0" velocity="18" />
+  </joint>
+  <joint name="right_wheel" type="continuous">
+    <parent link="right_shin" />
+    <child link="right_wheel" />
+    <origin xyz="0.19387405159189805 -0.039599995529999987 -0.17022588557367754" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+  </joint>
+  <joint name="right_front_hip" type="revolute">
+    <parent link="base_link" />
+    <child link="right_front_crank" />
+    <origin xyz="7.1751930352109694E-10 -0.16104063497499999 -5.773159728050814E-15" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.8" upper="0.8" effort="8" velocity="8" />
+  </joint>
+  <joint name="right_two_hole_coupler_joint" type="revolute">
+    <parent link="right_front_crank" />
+    <child link="right_two_hole_coupler" />
+    <origin xyz="0.087970838083021349 0 -0.043187169934653269" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-2" upper="2" effort="0" velocity="18" />
+  </joint>
+  <joint name="right_three_hole_rocker_joint" type="revolute">
+    <parent link="right_thigh" />
+    <child link="right_three_hole_rocker" />
+    <origin xyz="-0.086943856834880096 0 -0.045219086221085406" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.6000000000000001" upper="1.6000000000000001" effort="0" velocity="18" />
+  </joint>
+  <joint name="right_upper_tie_joint" type="revolute">
+    <parent link="right_three_hole_rocker" />
+    <child link="right_upper_tie" />
+    <origin xyz="-0.036635180827106623 0 0.054898665974389929" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.6000000000000001" upper="1.6000000000000001" effort="0" velocity="18" />
+  </joint>
+</robot>

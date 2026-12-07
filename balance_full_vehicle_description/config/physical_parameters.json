@@ -1,0 +1,520 @@
+{
+  "package": "balance_full_vehicle_description",
+  "total_mass_kg": 15.971036,
+  "link_count": 17,
+  "tree_joint_count": 16,
+  "closed_loop_connect_pins": 4,
+  "gas_springs": "2x 15-6-250 250N spatial tendons (L=250mm, S=80..85mm, B-type flat-eye ends)",
+  "included_cad_instances": 925,
+  "excluded_nuc_and_unused_count": 26,
+  "fallback_density_estimated_parts": 0,
+  "triangles_full_stl": 6786506,
+  "triangles_visual_stl": 163732,
+  "cad_zero_com_from_hip_m": [
+    -0.02087,
+    -0.001597,
+    -0.05414
+  ],
+  "cad_bbox_m": [
+    [
+      -0.2540000081062317,
+      -0.27836599946022034,
+      -0.3444145758100542
+    ],
+    [
+      0.22636987268924713,
+      0.27836599946022034,
+      0.2932700489590519
+    ]
+  ],
+  "gimbal_kinematics": {
+    "yaw_origin_from_hip_ros_m": [
+      -4.600597193189695e-05,
+      -2.883566565507062e-05,
+      0.05115441058376963
+    ],
+    "pitch_origin_from_hip_ros_m": [
+      0.00435399402806809,
+      0.0004711643343449298,
+      0.1581544105837696
+    ],
+    "yaw_part_count": 36,
+    "pitch_part_count": 59
+  },
+  "stand_equilibrium_with_250N_gas_springs": {
+    "qpos": [
+      0.021691623916998845,
+      0.0,
+      0.4368710744966717,
+      0.9998965275445855,
+      0.0,
+      -0.014385207828878324,
+      0.0,
+      -0.22568460840152,
+      0.5422008078042277,
+      -0.0037771966738724383,
+      0.5399275218907511,
+      -0.5405211866563863,
+      0.42463930036145225,
+      -0.5391611345503393,
+      -0.2252227560421345,
+      0.5413762987959889,
+      -0.0034434986067613275,
+      0.5391018381016174,
+      -0.5397003084108346,
+      0.4241569872268449,
+      -0.5384833983643748,
+      -9.471861153559098e-06,
+      -0.00024188154633251232
+    ],
+    "ctrl": [
+      -1.180917208047865,
+      0.35295253424064066,
+      -0.709774265379447,
+      -0.17828453810597167,
+      0.0,
+      0.0,
+      0.006474538993667343,
+      -0.45029876483231196
+    ],
+    "root_height_m": 0.4368710744966717,
+    "root_pitch_deg": -1.6484802498518294,
+    "total_mass_kg": 15.97103613668,
+    "whole_robot_com_stand_m": [
+      -4.754963406855983e-05,
+      -0.001596952027648364,
+      0.3688660062284577
+    ]
+  },
+  "per_link": {
+    "base_link": {
+      "mass_kg": 10.681577,
+      "com_link_m": [
+        -0.021452,
+        -0.002484,
+        -0.052153
+      ],
+      "inertia_com": [
+        0.14366965356687872,
+        -0.002135078141371469,
+        -0.005458490613938171,
+        0.1289823639226364,
+        0.0015496280492463565,
+        0.21428332101671788
+      ],
+      "instances": 664,
+      "triangles_full": 4706272,
+      "triangles_visual": 42000
+    },
+    "gimbal_yaw_link": {
+      "mass_kg": 0.312251,
+      "com_link_m": [
+        -0.012087,
+        0.003016,
+        0.056802
+      ],
+      "inertia_com": [
+        0.000634743756416976,
+        1.8039367372974155e-05,
+        5.8438899829944306e-05,
+        0.0005858310108815085,
+        -2.872852458472305e-05,
+        0.0002482586773700065
+      ],
+      "instances": 36,
+      "triangles_full": 1207116,
+      "triangles_visual": 16000
+    },
+    "gimbal_pitch_link": {
+      "mass_kg": 1.196222,
+      "com_link_m": [
+        0.037774,
+        5.1e-05,
+        0.048147
+      ],
+      "inertia_com": [
+        0.0022102660655228994,
+        1.0007686054002116e-06,
+        -0.0002223183226845124,
+        0.0023594110806870344,
+        -1.9051045255794836e-07,
+        0.001939093533586568
+      ],
+      "instances": 59,
+      "triangles_full": 380916,
+      "triangles_visual": 22000
+    },
+    "left_thigh": {
+      "mass_kg": 0.449748,
+      "com_link_m": [
+        -0.089694,
+        -0.009162,
+        -0.044151
+      ],
+      "inertia_com": [
+        0.0008090155388447516,
+        3.908092336773756e-05,
+        -0.001260856778867446,
+        0.00344599204310071,
+        1.9226825071435915e-05,
+        0.0026664635037296695
+      ],
+      "instances": 2,
+      "triangles_full": 6866,
+      "triangles_visual": 6866
+    },
+    "left_shin": {
+      "mass_kg": 0.607287,
+      "com_link_m": [
+        0.148886,
+        0.020267,
+        -0.130257
+      ],
+      "inertia_com": [
+        0.002573133512641592,
+        -0.00022566134443777268,
+        0.002566220838034126,
+        0.005538458928361261,
+        0.00020136097191751978,
+        0.003109915219851413
+      ],
+      "instances": 72,
+      "triangles_full": 224222,
+      "triangles_visual": 20000
+    },
+    "left_wheel": {
+      "mass_kg": 0.451108,
+      "com_link_m": [
+        9e-06,
+        -0.001046,
+        -8.8e-05
+      ],
+      "inertia_com": [
+        0.0007256682533992986,
+        -8.10015674430895e-09,
+        -1.5141596639500285e-07,
+        0.0013579950488231617,
+        6.531314579273346e-08,
+        0.0007271659549994858
+      ],
+      "instances": 3,
+      "triangles_full": 7352,
+      "triangles_visual": 7352
+    },
+    "left_front_crank": {
+      "mass_kg": 0.168082,
+      "com_link_m": [
+        0.01796,
+        -0.006289,
+        -0.008818
+      ],
+      "inertia_com": [
+        0.0001566461555378257,
+        -4.797752606361578e-05,
+        7.101149979422231e-05,
+        0.00027653920592336925,
+        2.3554377690716642e-05,
+        0.00026642549971380477
+      ],
+      "instances": 3,
+      "triangles_full": 5914,
+      "triangles_visual": 5914
+    },
+    "left_two_hole_coupler": {
+      "mass_kg": 0.056616,
+      "com_link_m": [
+        -0.042994,
+        -0.001441,
+        -0.040843
+      ],
+      "inertia_com": [
+        4.069763624458885e-05,
+        -8.993559481983647e-19,
+        -4.195964456573214e-05,
+        8.79962985837338e-05,
+        -7.972332694789254e-19,
+        4.7902568440609595e-05
+      ],
+      "instances": 1,
+      "triangles_full": 412,
+      "triangles_visual": 412
+    },
+    "left_three_hole_rocker": {
+      "mass_kg": 0.101114,
+      "com_link_m": [
+        0.023387,
+        0.008639,
+        -0.014336
+      ],
+      "inertia_com": [
+        0.00018846445497884784,
+        -3.1958610444253026e-18,
+        0.00016723847258191243,
+        0.00035215962143101727,
+        3.2701206462243625e-18,
+        0.0001653803936125903
+      ],
+      "instances": 1,
+      "triangles_full": 788,
+      "triangles_visual": 788
+    },
+    "left_upper_tie": {
+      "mass_kg": 0.056538,
+      "com_link_m": [
+        -0.055066,
+        -0.002441,
+        -0.028562
+      ],
+      "inertia_com": [
+        1.9143872185592743e-05,
+        -1.24129773492041e-18,
+        -3.3160567348317063e-05,
+        8.407607228568788e-05,
+        -6.333457955742622e-19,
+        6.587449427231686e-05
+      ],
+      "instances": 1,
+      "triangles_full": 500,
+      "triangles_visual": 500
+    },
+    "right_thigh": {
+      "mass_kg": 0.449748,
+      "com_link_m": [
+        -0.089645,
+        0.009162,
+        -0.04425
+      ],
+      "inertia_com": [
+        0.000811799624143292,
+        -3.9059689529347106e-05,
+        -0.0012629027513062889,
+        0.003445992043100919,
+        -1.926992546651175e-05,
+        0.0026636794184313555
+      ],
+      "instances": 2,
+      "triangles_full": 6874,
+      "triangles_visual": 6874
+    },
+    "right_shin": {
+      "mass_kg": 0.607287,
+      "com_link_m": [
+        0.148806,
+        -0.020767,
+        -0.130281
+      ],
+      "inertia_com": [
+        0.0025759916822947143,
+        0.0002261184490079124,
+        0.002565693274770429,
+        0.005535252176573031,
+        -0.0002011623860249262,
+        0.003103893316637108
+      ],
+      "instances": 72,
+      "triangles_full": 224248,
+      "triangles_visual": 20000
+    },
+    "right_wheel": {
+      "mass_kg": 0.451108,
+      "com_link_m": [
+        -9e-06,
+        0.001046,
+        -8.8e-05
+      ],
+      "inertia_com": [
+        0.0007256682533992985,
+        -8.10015674430893e-09,
+        1.5141596639500285e-07,
+        0.0013579950488231617,
+        -6.531314579273326e-08,
+        0.0007271659549994858
+      ],
+      "instances": 3,
+      "triangles_full": 7352,
+      "triangles_visual": 7352
+    },
+    "right_front_crank": {
+      "mass_kg": 0.168082,
+      "com_link_m": [
+        0.017961,
+        0.006289,
+        -0.008817
+      ],
+      "inertia_com": [
+        0.00015664385692726432,
+        4.797790728449718e-05,
+        7.100972298062949e-05,
+        0.00027653920592344563,
+        -2.3553601172362664e-05,
+        0.00026642779832440996
+      ],
+      "instances": 3,
+      "triangles_full": 5914,
+      "triangles_visual": 5914
+    },
+    "right_two_hole_coupler": {
+      "mass_kg": 0.056616,
+      "com_link_m": [
+        -0.042959,
+        0.001441,
+        -0.040881
+      ],
+      "inertia_com": [
+        4.077024609338815e-05,
+        1.2071044472800665e-17,
+        -4.1965815242048574e-05,
+        8.79962985837348e-05,
+        1.0728878974520955e-17,
+        4.78299585918093e-05
+      ],
+      "instances": 1,
+      "triangles_full": 412,
+      "triangles_visual": 412
+    },
+    "right_three_hole_rocker": {
+      "mass_kg": 0.101114,
+      "com_link_m": [
+        0.023391,
+        -0.008639,
+        -0.01433
+      ],
+      "inertia_com": [
+        0.00018837944148061147,
+        1.0498010207354592e-19,
+        0.00016724431811289273,
+        0.0003521596214310174,
+        -1.0406439066958609e-19,
+        0.00016546540711082671
+      ],
+      "instances": 1,
+      "triangles_full": 788,
+      "triangles_visual": 788
+    },
+    "right_upper_tie": {
+      "mass_kg": 0.056538,
+      "com_link_m": [
+        -0.055034,
+        0.002441,
+        -0.028623
+      ],
+      "inertia_com": [
+        1.921709112385534e-05,
+        1.655746880162628e-17,
+        -3.321203746208432e-05,
+        8.407607228568785e-05,
+        8.479505975393296e-18,
+        6.580127533405425e-05
+      ],
+      "instances": 1,
+      "triangles_full": 560,
+      "triangles_visual": 560
+    }
+  },
+  "excluded_items": [
+    [
+      "左腿-气弹簧心-1",
+      "modeled_as_250N_spatial_tendon"
+    ],
+    [
+      "左腿-气弹簧管-1",
+      "modeled_as_250N_spatial_tendon"
+    ],
+    [
+      "聚氨酯包胶-2",
+      "replaced_by_6inch_pneumatic_tire"
+    ],
+    [
+      "聚氨酯包胶-1",
+      "replaced_by_6inch_pneumatic_tire"
+    ],
+    [
+      "减速箱-2/130轮毂-1",
+      "replaced_by_6inch_pneumatic_tire"
+    ],
+    [
+      "减速箱-1/130轮毂-1",
+      "replaced_by_6inch_pneumatic_tire"
+    ],
+    [
+      "电子开关-1",
+      "unmounted_floating_switch_drawing"
+    ],
+    [
+      "右腿-气弹簧心-1",
+      "modeled_as_250N_spatial_tendon"
+    ],
+    [
+      "右腿-气弹簧管-1",
+      "modeled_as_250N_spatial_tendon"
+    ],
+    [
+      "gimbal/小电脑前安装板-1",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/小电脑侧安装板-1",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/小电脑下安装板-1",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/小电脑上安装板-1",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/小电脑后安装板-1",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/M3六面螺母-1",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/M3六面螺母-6",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/M3六面螺母-7",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/10mm角码-5",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/M3六面螺母-2",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/M3六面螺母-8",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/M3六面螺母-4",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/M3六面螺母-5",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/M3六面螺母-3",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/小电脑侧安装板-2",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/i7-1165G7小电脑-1",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ],
+    [
+      "gimbal/10mm角码-6",
+      "deleted_nuc_and_nuc_bracket_cage"
+    ]
+  ]
+}

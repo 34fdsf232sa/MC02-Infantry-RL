@@ -1,0 +1,17 @@
+/**:
+  ros__parameters:
+    zeros:
+      'left_front_hip': 0.0
+      'left_rear_hip': 0.0
+      'left_shin_joint': 0.0
+      'left_three_hole_rocker_joint': 0.0
+      'left_two_hole_coupler_joint': 0.0
+      'left_upper_tie_joint': 0.0
+      'left_wheel': 0.0
+      'right_front_hip': 0.0
+      'right_rear_hip': 0.0
+      'right_shin_joint': 0.0
+      'right_three_hole_rocker_joint': 0.0
+      'right_two_hole_coupler_joint': 0.0
+      'right_upper_tie_joint': 0.0
+      'right_wheel': 0.0

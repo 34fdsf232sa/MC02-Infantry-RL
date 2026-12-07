@@ -1,0 +1,126 @@
+{
+  "length_units": "m",
+  "joint_sign": "positive about +CAD X (+ROS Y)",
+  "effective_motor_order": [
+    "front",
+    "rear"
+  ],
+  "joint_order": [
+    "thigh_relative_to_base",
+    "shin_relative_to_thigh"
+  ],
+  "side": {
+    "left": {
+      "points_yz_m": {
+        "O": [
+          0.1466992241219943,
+          -0.0027712883819660775
+        ],
+        "A": [
+          0.10351062824884173,
+          0.08519884950476854
+        ],
+        "C": [
+          0.02396228360145257,
+          -0.0014142023131542701
+        ],
+        "E": [
+          0.10157607720433416,
+          -0.08976497547814292
+        ],
+        "K": [
+          0.04770456506794399,
+          -0.19362478573571507
+        ],
+        "F": [
+          0.15648405342127306,
+          -0.12638620088044114
+        ],
+        "Q": [
+          0.10261254128488079,
+          -0.23024601144646442
+        ],
+        "W": [
+          -0.1225705943669494,
+          0.00020599219984460422
+        ]
+      },
+      "sprocket_output_per_input": [
+        1.0,
+        1.0
+      ],
+      "shaft_ratio_status": "Measured independent toothtip peaks and cross-section frequency on the active CAD 05B meshes. Sign is common assembly-axis convention.",
+      "drive_group": {
+        "thigh": "rear crank",
+        "second_linkage": "front crank"
+      },
+      "legacy_axle_reference_cad_xyz_m": [
+        0.23036264555218353,
+        -0.1225705943669494,
+        0.00020599219984460422
+      ],
+      "sprocket_teeth": {
+        "input_front": 20,
+        "output_rear": 20,
+        "output_front": 20,
+        "input_rear": 20
+      }
+    },
+    "right": {
+      "points_yz_m": {
+        "O": [
+          0.14669922412198272,
+          -0.00277128694692747
+        ],
+        "A": [
+          0.10351205418732945,
+          0.08519955113609388
+        ],
+        "C": [
+          0.02388880401150002,
+          -0.001344645846897111
+        ],
+        "E": [
+          0.10148013790089731,
+          -0.08971514378180756
+        ],
+        "K": [
+          0.047494085983886075,
+          -0.19351546265614344
+        ],
+        "F": [
+          0.15637880387528724,
+          -0.12635032460891418
+        ],
+        "Q": [
+          0.10239275195827806,
+          -0.23015064348321268
+        ],
+        "W": [
+          -0.12273179958979147,
+          0.00035858893575462284
+        ]
+      },
+      "sprocket_output_per_input": [
+        1.0,
+        1.0
+      ],
+      "shaft_ratio_status": "Measured independent toothtip peaks and cross-section frequency on the active CAD 05B meshes. Sign is common assembly-axis convention.",
+      "drive_group": {
+        "thigh": "rear crank",
+        "second_linkage": "front crank"
+      },
+      "legacy_axle_reference_cad_xyz_m": [
+        -0.17041861832166452,
+        -0.12273179958979147,
+        0.00035858893575462284
+      ],
+      "sprocket_teeth": {
+        "input_front": 20,
+        "output_rear": 20,
+        "output_front": 20,
+        "input_rear": 20
+      }
+    }
+  }
+}

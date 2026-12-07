@@ -1,0 +1,97 @@
+{
+  "model": "simulation/balance.xml",
+  "scene_sha256": "5716812f21f676ebd17e36fbbff036d6590fb8b4ef048ea6c48455b06fe950fd",
+  "physics": "native multi-threaded MuJoCo on CPU",
+  "mujoco": "3.4.0",
+  "torch": "2.7.1+cu128",
+  "device": "cuda",
+  "device_name": "NVIDIA L40",
+  "num_envs": 64,
+  "threads": 10,
+  "timestep": 0.002,
+  "control_dt": 0.02,
+  "dynamics": {
+    "hip_limit": 8.0,
+    "hip_front_ratio": 1.0,
+    "hip_rear_ratio": 1.0,
+    "hip_efficiency": 1.0,
+    "hip_speed_limit": 8.0,
+    "hip_kp": 36.0,
+    "hip_kd": 1.0,
+    "hip_diff_min": -1.2,
+    "hip_diff_max": 1.1,
+    "hip_diff_abort_margin": 0.04,
+    "hip_span": 0.16,
+    "wheel_output_limit": 2.0,
+    "wheel_rotor_limit": 0.16,
+    "wheel_no_load_speed": 61.0,
+    "wheel_ratio": 15.8,
+    "wheel_efficiency": 0.82,
+    "control_dt": 0.02,
+    "episode_seconds": 5.0,
+    "tilt_noise": 0.012,
+    "push_impulse": 0.025
+  },
+  "hip_identification": {
+    "mass_each_kg": 0.56,
+    "supply_voltage_V": [
+      12,
+      30
+    ],
+    "nominal_voltage_V": 24,
+    "max_current_A": 40,
+    "max_output_torque_Nm": 32,
+    "max_output_speed_rpm": 220,
+    "pole_pairs": 21,
+    "internal_ratio": 9,
+    "continuous_torque_Nm": null,
+    "peak_duration_s": null
+  },
+  "effective_joint_torque_caps_Nm": [
+    8.0,
+    8.0,
+    8.0,
+    8.0,
+    2.0,
+    2.0
+  ],
+  "actuator_gear_times_gain": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "stand_hip_angles_rad": [
+    0.425,
+    -0.225,
+    0.425,
+    -0.225
+  ],
+  "stand_feedforward_Nm": [
+    5.20032701521,
+    -5.73786683086,
+    5.19662647649,
+    -5.72373522426,
+    0.0,
+    0.0
+  ],
+  "observation": "body up(3), body angular speed(3), world linear speed(3), height error(1), xy displacement(2), hip angle errors(4), hip speeds(4), wheel speeds(2), last actions(6)",
+  "obs_dim": 28,
+  "actuator_names": [
+    "left_front_hip",
+    "left_rear_hip",
+    "right_front_hip",
+    "right_rear_hip",
+    "left_wheel",
+    "right_wheel"
+  ],
+  "seed": 17,
+  "batch_horizon": 64,
+  "initial_policy_std": 0.25,
+  "learning_rate": 0.0003,
+  "epochs": 4,
+  "minibatch": 512,
+  "target_steps": 262144
+}
