@@ -53,3 +53,10 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -u training/train_full_vehicle.p
   --gas-spring-force 0.0 --hip-span 0.35 --arch history_encoder --symmetry-aug \
   --aux-world-model --steps 38000000
 ```
+
+## 研究与工程文档（`docs/`）与完整大权重（GitHub Release）
+
+- **导轮 CAD 与物理规范**：[docs/guide_wheels_cad_spec.md](docs/guide_wheels_cad_spec.md)、[docs/guide_wheels_sjtu_notes.md](docs/guide_wheels_sjtu_notes.md)、[装配校验对比图](docs/images/guide_wheels_fit_check.png)
+- **论文调研、开源对标与全过程训练日志**：[docs/v3_research_and_design.md](docs/v3_research_and_design.md)、[docs/opensource_rl_benchmarks.md](docs/opensource_rl_benchmarks.md)、[docs/paper_solutions_v3_3.md](docs/paper_solutions_v3_3.md)、[docs/training_strategy_log.md](docs/training_strategy_log.md)
+- **平静版 `v3` HUD 设计规范与离线预览**：[docs/UI_MASTER_SPEC.md](docs/UI_MASTER_SPEC.md)、[docs/ds5_design_system_audit.md](docs/ds5_design_system_audit.md)、[离线静态预览 HTML](docs/ui_preview/mc02_rl_hud_preview.html)、[L40 双视窗实拍图](docs/images/l40_v4_live_dashboard_champ.png)
+- **完整含世界模型优化器大权重（~815 MB）**：因单文件超出 Git 常规对象建议上限，第三阶段 `v4-6dof` 完整 `best.pt`（`815 MB`）与第二阶段 `v3.4`（无导轮 `97.5%` 备份）完整 `best.pt` 已统一托管于 GitHub Release [`v4-6dof-champ`](https://github.com/34fdsf232sa/MC02-Infantry-RL/releases/tag/v4-6dof-champ) 并附带 `RELEASE_SHA256SUMS.txt` 校验表。
