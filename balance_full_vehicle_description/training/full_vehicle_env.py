@@ -1,14 +1,12 @@
-"""Vectorized MuJoCo RL environment for the complete 17-link Balance Infantry Full Vehicle.
+"""Vectorized MuJoCo RL environment for the 17-link Balance Infantry Full Vehicle (v3 Springless).
 
 Features:
 - Complete CAD dynamics: chassis + ammo compartment + bottom agitator + 2-DOF articulated Gimbal (minus NUC)
-- 4x Xiaomi Tiedan 1st-gen hip drives (32 N m peak, 26 N m working cap, 220 rpm = 23.0383 rad/s, 1:1 20T chain)
+- 4x Xiaomi Tiedan / CyberGear hip drives (32 N m peak, 26 N m working cap, 220 rpm = 23.0383 rad/s, 1:1 20T chain)
 - 2x DJI M3508 + 15.8:1 HKUST 26 wheel drives (4.2 N m cap, 61.35 rad/s) + 6-inch pneumatic tires (R=0.075 m)
-- 2x CAD-calibrated 15-6-250 250N spatial gas spring tendons
-- Active 2-DOF Gimbal (GM6020 Yaw + Pitch shooter head) world-space target slewing & disturbance coupling
-- Precomputed mj_ray static terrain elevation grid across 5 zones (flat, slopes, steps, rough, mixed)
-- 29D x 5 = 145D blind proprioceptive actor observation (including CAN-bus gimbal relative encoders)
-- 156D asymmetric privileged critic observation + Sim2Real 0-20 ms delay randomization
+- True 0 N springless option (tendon_stiffness=0.0, tendon_damping=0.0, auto-computed springless equilibrium FF)
+- Springless motor rewards: mechanical power regularization, >75% torque-saturation hinge, 2nd-order action jerk
+- Verified sagittal-plane (y -> -y) symmetry permutation and sign tables from MJCF joint axes
 """
 from __future__ import annotations
 
@@ -35,21 +33,62 @@ GIMBAL_ACTUATORS = (
 )
 ALL_ZONES = ("flat", "slopes", "steps", "rough", "mixed")
 
+# Verified sagittal-plane (y -> -y) mirror tables from balance_full_multiscene.xml joint axes
+# (all 4 hips, 2 wheels, and gimbal_pitch share axis=[0, 1, 0]; gimbal_yaw has axis=[0, 0, 1]).
+OBS_FRAME_SYM_IDX: tuple[int, ...] = (
+    0, 1, 2,           # ang_vel * 0.25
+    3, 4, 5,           # up_in_body
+    6, 7, 8,           # cmd_scaled [vx, 0.5*wz, 10*dh]
+    11, 12, 9, 10,     # hq_n [lf, lr, rf, rr] -> [rf, rr, lf, lr]
+    15, 16, 13, 14,    # hv_n * 0.12
+    18, 17,            # wv_n * 0.05 [lw, rw] -> [rw, lw]
+    19, 20, 21, 22,    # gimbal_obs [sin(qy), cos(qy), 2*qp, 0.2*dqy]
+    25, 26, 23, 24, 28, 27,  # last_act [lf, lr, rf, rr, lw, rw]
+)
+OBS_FRAME_SYM_SIGN: tuple[float, ...] = (
+    -1.0, 1.0, -1.0,   # ang_vel
+    1.0, -1.0, 1.0,    # up
+    1.0, -1.0, 1.0,    # cmd
+    1.0, 1.0, 1.0, 1.0,  # hq_n
+    1.0, 1.0, 1.0, 1.0,  # hv_n
+    1.0, 1.0,            # wv_n
+    -1.0, 1.0, 1.0, -1.0,  # gimbal_obs
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0,  # last_act
+)
+
+
+def build_obs_sym_mapping(frame_stack: int = 5) -> tuple[tuple[int, ...], tuple[float, ...]]:
+    idx = tuple(i + 29 * k for k in range(frame_stack) for i in OBS_FRAME_SYM_IDX)
+    sign = OBS_FRAME_SYM_SIGN * frame_stack
+    return idx, sign
+
+
+OBS_SYM_IDX, OBS_SYM_SIGN = build_obs_sym_mapping(5)
+PRIV_EXTRA_SYM_IDX: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+PRIV_EXTRA_SYM_SIGN: tuple[float, ...] = (
+    1.0, -1.0, 1.0,    # lin_vel_b [vx, vy, vz]
+    1.0,               # z_err
+    -1.0, 1.0,         # g_err [yaw_err, 0.2*dq_pitch]
+    1.0, 1.0, 1.0, 1.0, 1.0,  # zone_oh
+)
+ACT_SYM_IDX: tuple[int, ...] = (2, 3, 0, 1, 5, 4)
+ACT_SYM_SIGN: tuple[float, ...] = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+
 
 @dataclass
 class FullVehicleDynamics:
-    # Xiaomi Tiedan 1st-gen hip motors & CAD differential guard
+    # Xiaomi Tiedan / CyberGear hip motors & CAD differential guard (springless PD defaults)
     hip_limit: float = 26.0
     hip_front_ratio: float = 1.0
     hip_rear_ratio: float = 1.0
     hip_efficiency: float = 0.96
     hip_speed_limit: float = 23.0383
-    hip_kp: float = 52.0
-    hip_kd: float = 1.6
+    hip_kp: float = 80.0
+    hip_kd: float = 2.6
     hip_diff_min: float = -1.20
     hip_diff_max: float = 1.10
     hip_diff_abort_margin: float = 0.04
-    hip_span: float = 0.45
+    hip_span: float = 0.35
 
     # DJI M3508 + 15.8:1 HKUST 26 gearbox wheel drives
     wheel_output_limit: float = 4.2
@@ -68,8 +107,8 @@ class FullVehicleDynamics:
     pitch_kd: float = 0.70
     gimbal_retarget_s: float = 2.2
 
-    # 15-6-250 250N gas springs
-    gas_spring_force: float = 250.0
+    # 0 N springless default in v3 (set 250.0 to re-enable 15-6-250 gas springs)
+    gas_spring_force: float = 0.0
 
     # Control timing & episode horizon
     control_dt: float = 0.020
@@ -92,6 +131,8 @@ class FullVehicleDynamics:
     motor_strength_rand: float = 0.12
     pd_rand: float = 0.12
     payload_mass_rand: float = 1.2
+    com_offset_rand: float = 0.018
+    hip_zero_rand: float = 0.02
     tilt_noise: float = 0.045
     push_impulse: float = 0.06
     push_interval_s: float = 3.5
@@ -133,7 +174,7 @@ def wrap_pi(ang: np.ndarray) -> np.ndarray:
 
 
 class FullVehicleBalanceBatch:
-    """Headless vectorized MuJoCo environment for full 17-link Balance Infantry RL."""
+    """Headless vectorized MuJoCo environment for full 17-link Balance Infantry RL (v3 Springless)."""
 
     def __init__(
         self,
@@ -161,7 +202,6 @@ class FullVehicleBalanceBatch:
         self.dt = self.nsub * m.opt.timestep
         self.max_steps = int(round(p.episode_seconds / self.dt))
 
-        # 6 chassis actuators + 2 gimbal actuators
         self.chassis_act = np.array([mj.mj_name2id(m, mj.mjtObj.mjOBJ_ACTUATOR, x) for x in CHASSIS_ACTUATORS], dtype=np.int32)
         self.gimbal_act = np.array([mj.mj_name2id(m, mj.mjtObj.mjOBJ_ACTUATOR, x) for x in GIMBAL_ACTUATORS], dtype=np.int32)
         if (self.chassis_act < 0).any() or (self.gimbal_act < 0).any():
@@ -189,7 +229,7 @@ class FullVehicleBalanceBatch:
         self.gimbal_lo = m.actuator_ctrlrange[self.gimbal_act, 0].copy()
         self.gimbal_hi = m.actuator_ctrlrange[self.gimbal_act, 1].copy()
 
-        # Load stand keyframe and settle feedforward
+        # Load stand keyframe and compute spring-matched equilibrium feedforward
         self.key = mj.mj_name2id(m, mj.mjtObj.mjOBJ_KEY, "stand")
         if self.key < 0:
             raise ValueError("Missing 'stand' keyframe in full-vehicle MJCF")
@@ -197,16 +237,20 @@ class FullVehicleBalanceBatch:
         mj.mj_resetDataKeyframe(m, ref, self.key)
         mj.mj_forward(m, ref)
 
-        self.chassis_ff = np.array(m.key_ctrl[self.key, self.chassis_act], copy=True) * self.chassis_gain
-        self.gimbal_ff = np.array(m.key_ctrl[self.key, self.gimbal_act], copy=True) * self.gimbal_gain
-        self.initial = np.empty(mj.mj_stateSize(m, self.state_type), dtype=np.float64)
-        mj.mj_getState(m, ref, self.initial, self.state_type)
         self.nom_hips = ref.qpos[self.hq[:4]].copy()
+        self.nom_gimbal = ref.qpos[self.gq[:2]].copy()
         self.z0 = float(ref.qpos[self.rootq + 2])
         self.up0 = up_in_body(ref.qpos[None, self.rootq + 3 : self.rootq + 7])[0]
         self.mass = float(m.body_mass.sum())
+        self.initial = np.empty(mj.mj_stateSize(m, self.state_type), dtype=np.float64)
+        mj.mj_getState(m, ref, self.initial, self.state_type)
 
-        # Precompute static 2D terrain elevation LUT via mj_ray(flg_static=1)
+        self.gimbal_ff = np.array(m.key_ctrl[self.key, self.gimbal_act], copy=True) * self.gimbal_gain
+        if p.gas_spring_force >= 249.0:
+            self.chassis_ff = np.array(m.key_ctrl[self.key, self.chassis_act], copy=True) * self.chassis_gain
+        else:
+            self.chassis_ff = self._solve_equilibrium_ff(p.gas_spring_force)
+
         self._build_terrain_grid(half_extent=38.0, res=0.05)
 
         zones_file = self.scene.with_name(self.scene.stem + "_zones.json")
@@ -225,18 +269,17 @@ class FullVehicleBalanceBatch:
         self.age = np.zeros(self.n, dtype=np.int32)
         self.ret = np.zeros(self.n, dtype=np.float64)
         self.last = np.zeros((self.n, 6), dtype=np.float64)
+        self.prev_last = np.zeros((self.n, 6), dtype=np.float64)
         self.cmd = np.zeros((self.n, 3), dtype=np.float64)
         self.has_corridor = np.zeros(self.n, dtype=bool)
         self.corridor_origin = np.zeros((self.n, 2), dtype=np.float64)
         self.corridor_yaw = np.zeros(self.n, dtype=np.float64)
         self.corridor_dither = np.zeros(self.n, dtype=np.float64)
 
-        # Gimbal world target schedule [yaw_world_target, pitch_target]
         self.gimbal_target = np.zeros((self.n, 2), dtype=np.float64)
         self.retarget_steps = max(15, int(round(p.gimbal_retarget_s / self.dt)))
         self.next_retarget = np.zeros(self.n, dtype=np.int32)
 
-        # Delay & history buffers (29D per frame)
         self.max_obs_delay = max(0, int(p.obs_delay_steps))
         self.max_act_delay = max(0, int(p.action_delay_steps))
         self.obs_delay = np.zeros(self.n, dtype=np.int32)
@@ -245,21 +288,77 @@ class FullVehicleBalanceBatch:
         self.obs_hist = np.zeros((self.n, max(1, p.frame_stack) + self.max_obs_delay, self.frame_dim), dtype=np.float32)
         self.act_hist = np.zeros((self.n, self.max_act_delay + 1, 6), dtype=np.float64)
 
-        # Per-env randomization & pushes
         self.motor_scale = np.ones((self.n, 6), dtype=np.float64)
         self.kp_scale = np.ones((self.n, 4), dtype=np.float64)
         self.kd_scale = np.ones((self.n, 4), dtype=np.float64)
         self.payload_fz = np.zeros(self.n, dtype=np.float64)
+        self.com_torque = np.zeros((self.n, 2), dtype=np.float64)
+        self.hip_zero_off = np.zeros((self.n, 4), dtype=np.float64)
         self.push_interval_steps = max(10, int(round(p.push_interval_s / self.dt)))
         self.next_push = np.zeros(self.n, dtype=np.int32)
         self.push_force = np.zeros((self.n, 2), dtype=np.float64)
 
         self.control_spec = int(mj.mjtState.mjSTATE_CTRL) | int(mj.mjtState.mjSTATE_XFRC_APPLIED)
         self.controls = np.zeros((self.n, self.nsub, m.nu + 6 * m.nbody), dtype=np.float64)
+        self._last_hip_cap = np.full((self.n, 4), p.hip_limit * p.hip_efficiency, dtype=np.float64)
+        self.prev_c_tau = np.tile(self.chassis_ff, (self.n, 1))
+        self.obstruct_streak = np.zeros(self.n, dtype=np.int32)
+        self.dr_scale: float = (
+            0.0
+            if (p.curriculum and self.curriculum_level == 0)
+            else (0.15 if (p.curriculum and self.curriculum_level == 1) else (0.75 if p.curriculum else 1.0))
+        )
+        self.spawn_ema = {
+            zn: np.full(len(zi["spawn_points"]), 0.5, dtype=np.float64)
+            for zn, zi in self.zones.items()
+            if "spawn_points" in zi and len(zi["spawn_points"]) > 0
+        }
+        self.spawn_pt_idx = np.full(self.n, -1, dtype=np.int32)
+        self.stall_steps = np.zeros(self.n, dtype=np.int32)
+        self.ctbc_ff_scale: float = 0.0
+        self.ctbc_pulse_step = np.zeros(self.n, dtype=np.int32)
+        self.ctbc_pulse_cd = np.zeros(self.n, dtype=np.int32)
 
         self.reset(np.arange(self.n))
         self.obs_dim = self.observe().shape[1]
         self.priv_dim = self.observe_privileged().shape[1]
+
+    def _solve_equilibrium_ff(self, gas_spring_force: float) -> np.ndarray:
+        """Compute L/R-symmetrized minimum-norm static standing hip feedforward torques."""
+        d_eq = mj.MjData(self.m)
+        mj.mj_resetDataKeyframe(self.m, d_eq, self.key)
+        mj.mj_forward(self.m, d_eq)
+
+        nom_x = float(d_eq.qpos[self.rootq])
+        nom_quat = d_eq.qpos[self.rootq + 3 : self.rootq + 7].copy()
+        dt_sim = float(self.m.opt.timestep)
+        i_err = np.zeros(4, dtype=np.float64)
+        hip_ff = np.zeros(4, dtype=np.float64)
+        for _ in range(1000):
+            # Hold base orientation and planar position steady while solving leg gravity balance
+            d_eq.qpos[self.rootq] = nom_x
+            d_eq.qpos[self.rootq + 1] = 0.0
+            d_eq.qpos[self.rootq + 3 : self.rootq + 7] = nom_quat
+            d_eq.qvel[self.rootv : self.rootv + 2] = 0.0
+            d_eq.qvel[self.rootv + 3 : self.rootv + 6] = 0.0
+
+            err = self.nom_hips - d_eq.qpos[self.hq[:4]]
+            # Leaky integrator prevents 5-bar null-space windup so torques settle near minimum norm
+            i_err = 0.999 * i_err + err * dt_sim
+            tau_h = np.clip(220.0 * err + 350.0 * i_err - 12.0 * d_eq.qvel[self.hv[:4]], -self.torque_cap[:4], self.torque_cap[:4])
+            tau_g = np.array([
+                self.gimbal_ff[0] + 5.5 * (self.nom_gimbal[0] - d_eq.qpos[self.gq[0]]) - 0.45 * d_eq.qvel[self.gv[0]],
+                self.gimbal_ff[1] + 14.0 * (self.nom_gimbal[1] - d_eq.qpos[self.gq[1]]) - 0.70 * d_eq.qvel[self.gv[1]],
+            ])
+            d_eq.ctrl[self.chassis_act] = np.clip(np.r_[tau_h, 0.0, 0.0] / self.chassis_gain, self.chassis_lo, self.chassis_hi)
+            d_eq.ctrl[self.gimbal_act] = np.clip(tau_g / self.gimbal_gain, self.gimbal_lo, self.gimbal_hi)
+            mj.mj_step(self.m, d_eq)
+            hip_ff = tau_h
+
+        # Symmetrize L/R pairs [lf, lr, rf, rr] so passive feed-forward introduces zero yaw/roll bias
+        ff_front = 0.5 * (hip_ff[0] + hip_ff[2])
+        ff_rear = 0.5 * (hip_ff[1] + hip_ff[3])
+        return np.array([ff_front, ff_rear, ff_front, ff_rear, 0.0, 0.0], dtype=np.float64)
 
     @staticmethod
     def _validate_params(p: FullVehicleDynamics, num_envs: int, threads: int) -> None:
@@ -275,8 +374,12 @@ class FullVehicleBalanceBatch:
         for side in ("left", "right"):
             tid = mj.mj_name2id(self.m, mj.mjtObj.mjOBJ_TENDON, f"{side}_gas_spring")
             if tid >= 0:
-                self.m.tendon_stiffness[tid] = 600.0 * (f_nom / 250.0) if f_nom > 0.0 else 0.0
-                self.m.tendon_damping[tid] = 12.0 if f_nom > 0.0 else 0.5
+                if f_nom <= 0.0:
+                    self.m.tendon_stiffness[tid] = 0.0
+                    self.m.tendon_damping[tid] = 0.0
+                else:
+                    self.m.tendon_stiffness[tid] = 600.0 * (f_nom / 250.0)
+                    self.m.tendon_damping[tid] = 12.0
 
     def _build_terrain_grid(self, half_extent: float = 38.0, res: float = 0.05) -> None:
         import hashlib, os
@@ -334,7 +437,7 @@ class FullVehicleBalanceBatch:
         z11 = g[ix + 1, iy + 1]
         return ((1.0 - tx) * ((1.0 - ty) * z00 + ty * z01) + tx * ((1.0 - ty) * z10 + ty * z11)).astype(np.float64)
 
-    def _support_terrain_height(self, q_slice: np.ndarray) -> np.ndarray:
+    def _support_terrain_heights(self, q_slice: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         rq = self.rootq
         xy_c = q_slice[:, rq : rq + 2]
         yaw_c = quat_yaw(q_slice[:, rq + 3 : rq + 7])
@@ -345,7 +448,10 @@ class FullVehicleBalanceBatch:
         zc = self._terrain_height_approx(xy_c)
         zl = self._terrain_height_approx(xy_l)
         zr = self._terrain_height_approx(xy_r)
-        return 0.40 * zc + 0.30 * zl + 0.30 * zr
+        return 0.40 * zc + 0.30 * zl + 0.30 * zr, zl, zr
+
+    def _support_terrain_height(self, q_slice: np.ndarray) -> np.ndarray:
+        return self._support_terrain_heights(q_slice)[0]
 
     def _update_corridor_steering(self, ids: np.ndarray | None = None) -> None:
         if ids is None:
@@ -381,6 +487,12 @@ class FullVehicleBalanceBatch:
     def set_curriculum_level(self, level: int) -> None:
         self.curriculum_level = int(np.clip(level, 0, 4))
 
+    def set_dr_scale(self, scale: float) -> None:
+        self.dr_scale = float(np.clip(scale, 0.0, 1.0))
+
+    def set_ctbc_ff_scale(self, scale: float) -> None:
+        self.ctbc_ff_scale = float(np.clip(scale, 0.0, 1.0))
+
     def _sample_zones(self, count: int) -> np.ndarray:
         if not self.params.curriculum:
             choices = [ALL_ZONES.index(z) for z in self.enabled_zones]
@@ -389,11 +501,11 @@ class FullVehicleBalanceBatch:
         if lvl <= 1:
             weights_map = {"flat": 1.0}
         elif lvl == 2:
-            weights_map = {"flat": 0.25, "slopes": 0.75}
+            weights_map = {"flat": 0.45, "slopes": 0.55}
         elif lvl == 3:
-            weights_map = {"flat": 0.12, "slopes": 0.48, "steps": 0.40}
+            weights_map = {"flat": 0.18, "slopes": 0.34, "steps": 0.48}
         else:
-            weights_map = {"flat": 0.07, "slopes": 0.36, "steps": 0.34, "rough": 0.07, "mixed": 0.16}
+            weights_map = {"flat": 0.10, "slopes": 0.20, "steps": 0.42, "rough": 0.08, "mixed": 0.20}
         avail = [ALL_ZONES.index(z) for z in weights_map if z in self.enabled_zones]
         if not avail:
             avail = [ALL_ZONES.index(z) for z in self.enabled_zones]
@@ -403,6 +515,14 @@ class FullVehicleBalanceBatch:
             dtype=np.float64,
         )
         probs /= probs.sum()
+        if lvl >= 2 and 0 in avail and len(avail) > 1:
+            fi = avail.index(0)
+            min_flat = 0.20 if lvl == 2 else (0.16 if lvl == 3 else 0.12)
+            if probs[fi] < min_flat:
+                other_sum = probs.sum() - probs[fi]
+                if other_sum > 1e-12:
+                    probs *= (1.0 - min_flat) / other_sum
+                    probs[fi] = min_flat
         return self.rng.choice(avail, size=count, p=probs)
 
     def _sample_commands(self, ids: np.ndarray) -> None:
@@ -468,6 +588,13 @@ class FullVehicleBalanceBatch:
         self.age[ids] = 0
         self.ret[ids] = 0.0
         self.last[ids] = 0.0
+        self.prev_last[ids] = 0.0
+        self.prev_c_tau[ids] = self.chassis_ff
+        self.obstruct_streak[ids] = 0
+        self.spawn_pt_idx[ids] = -1
+        self.stall_steps[ids] = 0
+        self.ctbc_pulse_step[ids] = 0
+        self.ctbc_pulse_cd[ids] = 0
 
         z_ids = self._sample_zones(n)
         self.zone_idx[ids] = z_ids
@@ -481,9 +608,16 @@ class FullVehicleBalanceBatch:
         for i, zid in enumerate(z_ids):
             zname = ALL_ZONES[zid]
             zinfo = self.zones.get(zname, self.zones["flat"])
-            if "spawn_points" in zinfo:
+            if "spawn_points" in zinfo and len(zinfo["spawn_points"]) > 0:
                 pts = zinfo["spawn_points"]
-                pt = pts[int(self.rng.integers(0, len(pts)))]
+                if self.params.curriculum and zname in self.spawn_ema:
+                    ema = self.spawn_ema[zname]
+                    w = 0.20 + 0.80 * (4.0 * ema * (1.0 - ema)) + 0.60 * (1.0 - ema)
+                    sp_idx = int(self.rng.choice(len(pts), p=w / w.sum()))
+                else:
+                    sp_idx = int(self.rng.integers(0, len(pts)))
+                self.spawn_pt_idx[ids[i]] = sp_idx
+                pt = pts[sp_idx]
                 spawn_xy[i, 0] = pt[0] + self.rng.uniform(-0.18, 0.18)
                 spawn_xy[i, 1] = pt[1] + self.rng.uniform(-0.18, 0.18)
                 nom_yaw = float(pt[3]) if len(pt) >= 4 else 0.0
@@ -505,7 +639,6 @@ class FullVehicleBalanceBatch:
         self.corridor_yaw[ids] = cor_yaw
         self.corridor_dither[ids] = self.rng.uniform(-0.08, 0.08, size=n)
 
-        # Query max ground height across yaw-oriented wheel contact footprint so tires spawn flush with slopes and curbs
         cy_w, sy_w = np.cos(yaw), np.sin(yaw)
         footprint_z = self._terrain_height_approx(spawn_xy)
         for bx, by in ((-0.07, -0.21), (-0.07, 0.21), (0.07, -0.21), (0.07, 0.21)):
@@ -524,7 +657,6 @@ class FullVehicleBalanceBatch:
         q_tilt = np.stack((cp * cr, cp * sr, sp * cr, -sp * sr), axis=1)
         self.q[ids, rq + 3 : rq + 7] = multiply_quat(q_yaw, multiply_quat(q_tilt, self.q[ids, rq + 3 : rq + 7]))
 
-        # Initial gimbal joint pose randomization
         lvl = self.curriculum_level if self.params.curriculum else 4
         if self.params.gimbal_active:
             y_init_span = 0.25 if lvl == 0 else math.pi
@@ -540,6 +672,16 @@ class FullVehicleBalanceBatch:
         self.kp_scale[ids] = self.rng.uniform(1.0 - pr, 1.0 + pr, size=(n, 4))
         self.kd_scale[ids] = self.rng.uniform(1.0 - pr, 1.0 + pr, size=(n, 4))
         self.payload_fz[ids] = self.rng.uniform(-self.params.payload_mass_rand, self.params.payload_mass_rand, size=n) * (-9.81)
+        if self.params.curriculum and self.dr_scale > 0.0:
+            com_lim = self.params.com_offset_rand * self.dr_scale
+            hip_lim = self.params.hip_zero_rand * self.dr_scale
+            dx = self.rng.uniform(-com_lim, com_lim, size=n)
+            dy = self.rng.uniform(-com_lim, com_lim, size=n)
+            self.com_torque[ids] = np.stack((self.mass * 9.81 * dy, -self.mass * 9.81 * dx), axis=1)
+            self.hip_zero_off[ids] = self.rng.uniform(-hip_lim, hip_lim, size=(n, 4))
+        else:
+            self.com_torque[ids] = 0.0
+            self.hip_zero_off[ids] = 0.0
 
         if self.params.delay_jitter:
             self.obs_delay[ids] = self.rng.integers(0, self.max_obs_delay + 1, size=n)
@@ -567,11 +709,10 @@ class FullVehicleBalanceBatch:
 
         up = up_in_body(q[:, rq + 3 : rq + 7]) + self.rng.normal(0.0, p.obs_noise_up, size=(n, 3))
         ang = world_to_body(q[:, rq + 3 : rq + 7], v[:, rv + 3 : rv + 6]) + self.rng.normal(0.0, p.obs_noise_gyro, size=(n, 3))
-        hq_n = (q[:, self.hq[:4]] - self.nom_hips) + self.rng.normal(0.0, p.obs_noise_joint, size=(n, 4))
+        hq_n = (q[:, self.hq[:4]] - self.nom_hips - self.hip_zero_off[sl]) + self.rng.normal(0.0, p.obs_noise_joint, size=(n, 4))
         hv_n = v[:, self.hv[:4]] + self.rng.normal(0.0, p.obs_noise_vel, size=(n, 4))
         wv_n = v[:, self.hv[4:]] + self.rng.normal(0.0, p.obs_noise_vel, size=(n, 2))
 
-        # CAN-bus gimbal relative encoders: [sin(q_yaw), cos(q_yaw), q_pitch, dq_yaw * 0.2]
         q_yaw = q[:, self.gq[0]] + self.rng.normal(0.0, 0.01, size=n)
         q_pit = q[:, self.gq[1]] + self.rng.normal(0.0, 0.01, size=n)
         dq_yaw = v[:, self.gv[0]] + self.rng.normal(0.0, 0.05, size=n)
@@ -607,16 +748,22 @@ class FullVehicleBalanceBatch:
     def _chassis_motor_torques(self, a: np.ndarray) -> np.ndarray:
         q, v = self.q, self.v
         p = self.params
-        target = self.nom_hips + p.hip_span * a[:, :4]
+        target = self.nom_hips + self.hip_zero_off + p.hip_span * a[:, :4]
         pair_mid = 0.5 * (target[:, 0::2] + target[:, 1::2])
         pair_diff = np.clip(target[:, 0::2] - target[:, 1::2], p.hip_diff_min, p.hip_diff_max)
         target = np.stack((pair_mid + 0.5 * pair_diff, pair_mid - 0.5 * pair_diff), axis=2).reshape(-1, 4)
 
         hip_kp = p.hip_kp * self.kp_scale
         hip_kd = p.hip_kd * self.kd_scale
-        hip_tau = self.chassis_ff[:4] + hip_kp * (target - q[:, self.hq[:4]]) - hip_kd * v[:, self.hv[:4]]
+        if p.gas_spring_force <= 0.0:
+            ff_scale = np.clip(1.0 - 2.4 * self.cmd[:, 2], 0.70, 1.30)[:, None]
+            hip_ff = self.chassis_ff[:4] * ff_scale
+        else:
+            hip_ff = self.chassis_ff[:4]
+        hip_tau = hip_ff + hip_kp * (target - q[:, self.hq[:4]]) - hip_kd * v[:, self.hv[:4]]
         hip_motor_w = np.abs(v[:, self.hv[:4]]) / self.hip_ratio
         hip_cap = p.hip_limit * self.hip_ratio * p.hip_efficiency * self.motor_scale[:, :4] * np.clip(1.0 - hip_motor_w / p.hip_speed_limit, 0.0, 1.0)
+        self._last_hip_cap = np.maximum(hip_cap, 1e-3)
         hip_tau = np.clip(hip_tau, -hip_cap, hip_cap)
 
         wheel_cmd = p.wheel_output_limit * self.motor_scale[:, 4:] * a[:, 4:]
@@ -652,6 +799,30 @@ class FullVehicleBalanceBatch:
         if retarget.any():
             self._sample_gimbal_targets(np.flatnonzero(retarget))
 
+        if self.params.curriculum and self.ctbc_ff_scale > 1e-4:
+            self.ctbc_pulse_cd = np.maximum(0, self.ctbc_pulse_cd - 1)
+            is_step_or_mix_pre = (self.zone_idx == 2) | (self.zone_idx == 4)
+            trig = is_step_or_mix_pre & (self.obstruct_streak >= 3) & (self.ctbc_pulse_step == 0) & (self.ctbc_pulse_cd == 0)
+            self.ctbc_pulse_step = np.where(trig, 1, self.ctbc_pulse_step)
+            act_m = self.ctbc_pulse_step > 0
+            if act_m.any():
+                a_exec = a_exec.copy()
+                k = self.ctbc_pulse_step.astype(np.float64)
+                d_sgn = np.where(self.cmd[:, 0] < -0.1, -1.0, 1.0)
+                p1 = (self.ctbc_pulse_step >= 1) & (self.ctbc_pulse_step <= 6)
+                p2 = (self.ctbc_pulse_step >= 7) & (self.ctbc_pulse_step <= 11)
+                p3 = (self.ctbc_pulse_step >= 12) & (self.ctbc_pulse_step <= 21)
+                s1 = np.sin(math.pi * k / 7.0)
+                s2 = np.sin(math.pi * (k - 6.0) / 6.0)
+                s3 = np.sin(math.pi * (k - 11.0) / 11.0)
+                ff_f = np.where(p1, -0.45 * s1, np.where(p2, 0.55 * s2, np.where(p3, (-0.75 - 0.12 * d_sgn) * s3, 0.0)))
+                ff_r = np.where(p1, 0.45 * s1, np.where(p2, -0.55 * s2, np.where(p3, (0.75 - 0.12 * d_sgn) * s3, 0.0)))
+                ff_hips = np.stack((ff_f, ff_r, ff_f, ff_r), axis=1) * self.ctbc_ff_scale
+                a_exec[:, :4] = np.clip(a_exec[:, :4] + ff_hips, -1.0, 1.0)
+                done_pulse = self.ctbc_pulse_step >= 21
+                self.ctbc_pulse_step = np.where(done_pulse, 0, np.where(act_m, self.ctbc_pulse_step + 1, 0))
+                self.ctbc_pulse_cd = np.where(done_pulse, 35, self.ctbc_pulse_cd)
+
         c_tau = self._chassis_motor_torques(a_exec)
         g_tau = self._gimbal_motor_torques()
         c_ctrl = np.clip(c_tau / self.chassis_gain, self.chassis_lo, self.chassis_hi)
@@ -663,12 +834,16 @@ class FullVehicleBalanceBatch:
 
         off = self.m.nu + 6 * self.base_body
         self.controls[:, :, off + 2] = self.payload_fz[:, None]
+        self.controls[:, :, off + 3 : off + 5] = self.com_torque[:, None, :]
 
         push = self.age == self.next_push
         self.push_force.fill(0.0)
         if push.any():
             ang = self.rng.uniform(0.0, 2.0 * math.pi, size=int(push.sum()))
-            lvl_s = 0.4 if (self.params.curriculum and self.curriculum_level == 0) else 1.0
+            if self.params.curriculum:
+                lvl_s = 0.4 + 3.1 * float(self.dr_scale)
+            else:
+                lvl_s = 1.0
             f_mag = self.params.push_impulse * lvl_s * self.mass / self.dt
             self.push_force[push] = np.stack((np.cos(ang) * f_mag, np.sin(ang) * f_mag), axis=1)
             self.controls[push, :, off : off + 2] = self.push_force[push, None, :]
@@ -682,6 +857,13 @@ class FullVehicleBalanceBatch:
         guard_exc = np.maximum(actual_diff - self.params.hip_diff_max, self.params.hip_diff_min - actual_diff)
         max_exc = np.maximum(guard_exc.max(axis=(1, 2)), 0.0)
         crossed_guard = max_exc >= self.params.hip_diff_abort_margin
+        soft_margin = 0.15
+        soft_exc = np.maximum(
+            actual_diff - (self.params.hip_diff_max - soft_margin),
+            (self.params.hip_diff_min + soft_margin) - actual_diff,
+        )
+        max_soft_exc = np.maximum(soft_exc.max(axis=(1, 2)), 0.0)
+        soft_guard_pen = 0.08 * ((max_soft_exc / soft_margin) ** 2)
 
         self.age += 1
         self._update_corridor_steering()
@@ -692,44 +874,128 @@ class FullVehicleBalanceBatch:
         ang_vel_b = world_to_body(quat, self.v[:, rv + 3 : rv + 6])
 
         z = self.q[:, rq + 2]
-        z_terr = self._support_terrain_height(self.q)
+        z_terr, zl, zr = self._support_terrain_heights(self.q)
         z_rel = z - z_terr
-        z_target = self.z0 + self.cmd[:, 2] + z_terr
+        z_target_raw = self.z0 + self.cmd[:, 2] + z_terr
 
-        vx_err2 = (lin_vel_b[:, 0] - self.cmd[:, 0]) ** 2
+        yaw_c = quat_yaw(quat)
+        fwd_xy = np.stack((np.cos(yaw_c), np.sin(yaw_c)), axis=1)
+        dir_sgn = np.where(self.cmd[:, 0] < -0.1, -1.0, 1.0)[:, None]
+        xy_c = self.q[:, rq : rq + 2]
+        z_ahead = np.maximum(
+            self._terrain_height_approx(xy_c + 0.10 * dir_sgn * fwd_xy),
+            self._terrain_height_approx(xy_c + 0.18 * dir_sgn * fwd_xy),
+        )
+        step_ahead = np.maximum(0.0, z_ahead - z_terr)
+        slope_grad_x = np.clip(
+            (self._terrain_height_approx(xy_c + 0.15 * fwd_xy) - self._terrain_height_approx(xy_c - 0.15 * fwd_xy)) / 0.30,
+            -0.40,
+            0.40,
+        )
+
+        is_complex = self.zone_idx > 0
+        is_step_or_mix = (self.zone_idx == 2) | (self.zone_idx == 4)
+        is_slope_or_mix = (self.zone_idx == 1) | (self.zone_idx == 4)
+        v_slope = (lin_vel_b[:, 0] + lin_vel_b[:, 2] * slope_grad_x) / np.sqrt(1.0 + slope_grad_x ** 2)
+        vx_eff = np.where(is_slope_or_mix, v_slope, lin_vel_b[:, 0])
+
+        vx_err2 = (vx_eff - self.cmd[:, 0]) ** 2
         vy_err2 = lin_vel_b[:, 1] ** 2
         wz_err2 = (ang_vel_b[:, 2] - self.cmd[:, 1]) ** 2
-        h_err2 = (z - z_target) ** 2
+        z_terr_ref = np.where(is_step_or_mix, np.maximum(z_terr, 0.5 * (z_terr + z_ahead)), z_terr)
+        z_target_rew = self.z0 + self.cmd[:, 2] + z_terr_ref
+        h_tol = np.where(is_step_or_mix, 0.024, np.where(self.zone_idx == 1, 0.016, 0.0))
+        h_err2 = np.maximum(0.0, np.abs(z - z_target_rew) - h_tol) ** 2
+
+        blocked_now = (
+            is_step_or_mix
+            & (np.abs(self.cmd[:, 0]) > 0.20)
+            & (step_ahead > 0.018)
+            & (np.sign(self.cmd[:, 0]) * lin_vel_b[:, 0] < 0.45 * np.abs(self.cmd[:, 0]))
+        )
+        self.obstruct_streak = np.where(blocked_now, self.obstruct_streak + 1, 0)
+        climbing = (blocked_now | (self.obstruct_streak >= 2)) & (self.obstruct_streak <= 25)
+
+        is_stalled_step = is_step_or_mix & (np.abs(self.cmd[:, 0]) > 0.25) & (np.sign(self.cmd[:, 0]) * lin_vel_b[:, 0] < 0.12)
+        self.stall_steps = np.where(is_stalled_step, self.stall_steps + 1, np.maximum(0, self.stall_steps - 2))
+        stand_gate = np.where(self.stall_steps >= 25, 0.25, 1.0)
+
         rp_rate2 = (ang_vel_b[:, :2] ** 2).sum(1)
         hip_asym = ((self.q[:, self.hq[:2]] - self.q[:, self.hq[2:4]]) ** 2).mean(1)
-        is_complex = self.zone_idx > 0
-        h_stiff = np.where(is_complex, 22.0, 75.0)
-        asym_w = np.where(is_complex, 0.003, 0.020)
-        vz_w = np.where(self.zone_idx == 2, 0.006, 0.020)
+        h_stiff = np.where(self.zone_idx == 2, 14.0, np.where(is_complex, 22.0, 75.0))
+        rp_w = np.where(climbing, 0.010, np.where(is_step_or_mix, 0.018, 0.035))
+        cambered = np.abs(zl - zr) > 0.015
+        asym_w = np.where(climbing | (self.zone_idx == 2) | cambered, 0.0, np.where(is_complex, 0.003, 0.020))
+        vz_normal = lin_vel_b[:, 2] - lin_vel_b[:, 0] * slope_grad_x
+        vz_w = np.where(climbing, 0.002, np.where(is_step_or_mix, 0.006, 0.020))
+
+        pop_window = (
+            climbing
+            & (self.obstruct_streak >= 1)
+            & (self.obstruct_streak <= 15)
+            & (z_rel < self.z0 + self.cmd[:, 2] + 0.05)
+            & (np.sign(self.cmd[:, 0]) * lin_vel_b[:, 0] > -0.05)
+        )
+        climb_lift_bonus = np.where(pop_window, 0.06 * np.clip(lin_vel_b[:, 2], 0.0, 0.45), 0.0)
+        stall_pen = np.where(self.stall_steps >= 20, 0.35 * np.minimum(1.0, (self.stall_steps - 20) / 40.0), 0.0)
+
+        v_exp_l = lin_vel_b[:, 0] - 0.20 * ang_vel_b[:, 2]
+        v_exp_r = lin_vel_b[:, 0] + 0.20 * ang_vel_b[:, 2]
+        v_rim = 0.075 * self.v[:, self.hv[4:]]
+        slip_l = np.maximum(0.0, np.abs(v_rim[:, 0] - v_exp_l) - 0.18)
+        slip_r = np.maximum(0.0, np.abs(v_rim[:, 1] - v_exp_r) - 0.18)
+        wheel_slip_pen = 0.045 * np.minimum(slip_l + slip_r, 4.0)
+        cmd_moving = np.abs(self.cmd[:, 0]) > 0.15
+        opp_vel = np.where(cmd_moving, np.maximum(0.0, -np.sign(self.cmd[:, 0]) * lin_vel_b[:, 0]), 0.0)
+        kickback_pen = 0.09 * np.minimum(opp_vel, 1.5)
+
         prog_bonus = np.where(
             is_complex,
-            0.08 * np.clip(lin_vel_b[:, 0] / np.maximum(0.25, np.abs(self.cmd[:, 0])), -0.4, 1.1),
+            0.14 * np.clip(lin_vel_b[:, 0] / np.maximum(0.25, np.abs(self.cmd[:, 0])), -0.4, 1.1),
             0.0,
         )
 
+        # Springless motor regularization: hip-only mech power + >75% saturation margin + torque-rate + 2nd-order jerk
+        hip_abs = np.abs(c_tau[:, :4])
+        hip_sat_pen = 0.040 * (np.maximum(0.0, hip_abs / self._last_hip_cap - 0.75) ** 2).mean(1)
+        base_tau_pen = (
+            0.005 * (((c_tau[:, :4] - self.prev_c_tau[:, :4]) / self.torque_cap[:4]) ** 2).mean(1)
+            + 0.001 * ((c_tau[:, 4:] / self.torque_cap[4:]) ** 2).mean(1)
+        )
+        mech_power_pen = 0.0005 * np.abs(c_tau[:, :4] * self.v[:, self.hv[:4]]).mean(1)
+        jerk = a_raw - 2.0 * self.last + self.prev_last
+        jerk_pen = 0.010 * (jerk[:, :4] ** 2).mean(1) + 0.002 * (jerk[:, 4:] ** 2).mean(1)
+
+        vy_r = 0.10 * np.exp(-4.0 * vy_err2)
+        wz_r = 0.22 * np.exp(-1.5 * wz_err2)
+        up_r = 0.32 * np.exp(-10.0 * (1.0 - upright))
+        h_r = 0.18 * np.exp(-h_stiff * h_err2)
         rew = (
             0.34 * np.exp(-3.2 * vx_err2)
-            + 0.10 * np.exp(-4.0 * vy_err2)
-            + 0.22 * np.exp(-1.5 * wz_err2)
-            + 0.32 * np.exp(-10.0 * (1.0 - upright))
-            + 0.18 * np.exp(-h_stiff * h_err2)
+            + stand_gate * (vy_r + wz_r + up_r + h_r)
+            + 0.08 * (np.exp(-0.6 * vx_err2) - 1.0)
             + prog_bonus
-            - 0.035 * rp_rate2
-            - vz_w * (lin_vel_b[:, 2] ** 2)
+            + climb_lift_bonus
+            - rp_w * rp_rate2
+            - vz_w * (vz_normal ** 2)
             - asym_w * hip_asym
-            - 0.014 * ((c_tau / self.torque_cap) ** 2).mean(1)
-            - 0.015 * ((a_raw - self.last) ** 2).mean(1)
+            - wheel_slip_pen
+            - kickback_pen
+            - stall_pen
+            - hip_sat_pen
+            - base_tau_pen
+            - mech_power_pen
+            - 0.012 * ((a_raw - self.last) ** 2).mean(1)
+            - jerk_pen
+            - soft_guard_pen
             - 0.15 * np.minimum(1.0, max_exc / self.params.hip_diff_abort_margin)
         )
 
+        stall_fail = self.stall_steps >= 150
         evolved = np.isclose(self.state[:, 0] - old_time, self.dt, atol=1e-7, rtol=1e-6)
         fail = (
             crossed_guard
+            | stall_fail
             | (upright < math.cos(0.75))
             | (z_rel < 0.50 * self.z0)
             | (z_rel > 1.85 * self.z0 + 0.18)
@@ -739,14 +1005,22 @@ class FullVehicleBalanceBatch:
         trunc = (self.age >= self.max_steps) & ~fail
         rew = np.where(fail, -4.0, rew).astype(np.float32)
 
+        self.prev_last[:] = self.last
         self.last[:] = a_raw
+        self.prev_c_tau[:] = c_tau
         self.ret += rew
         done = fail | trunc
 
         if done.any():
             for i in np.flatnonzero(done):
-                zid = self.zone_idx[i]
+                zid = int(self.zone_idx[i])
                 self.zone_success_ema[zid] = 0.95 * self.zone_success_ema[zid] + 0.05 * float(trunc[i])
+                if self.params.curriculum:
+                    sp_idx = int(self.spawn_pt_idx[i])
+                    zname_i = ALL_ZONES[zid]
+                    if sp_idx >= 0 and zname_i in self.spawn_ema:
+                        old_e = float(self.spawn_ema[zname_i][sp_idx])
+                        self.spawn_ema[zname_i][sp_idx] = 0.92 * old_e + 0.08 * float(trunc[i])
 
         self.obs_hist[:, :-1] = self.obs_hist[:, 1:]
         self.obs_hist[:, -1] = self._compute_raw_frame()
@@ -758,10 +1032,13 @@ class FullVehicleBalanceBatch:
             "zone_id": self.zone_idx[done].copy(),
             "vx_err": np.abs(lin_vel_b[:, 0] - self.cmd[:, 0]).copy(),
             "wz_err": np.abs(ang_vel_b[:, 2] - self.cmd[:, 1]).copy(),
-            "h_err": np.abs(z - z_target).copy(),
+            "h_err": np.abs(z - z_target_raw).copy(),
             "motor_torque": (c_ctrl * self.chassis_gain).copy(),
             "gimbal_torque": (g_ctrl * self.gimbal_gain).copy(),
+            "hip_torque_mean_nm": float(hip_abs.mean()),
+            "hip_torque_max_nm": float(hip_abs.max()),
             "differential_stop": crossed_guard.copy(),
+            "stall_stop": stall_fail.copy(),
             "solver_error": (~evolved | ~np.isfinite(self.state).all(1)).copy(),
         }
 

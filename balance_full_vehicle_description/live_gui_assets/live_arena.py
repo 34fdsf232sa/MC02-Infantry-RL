@@ -22,11 +22,11 @@ TASK_DIR = Path("/root/balance_task_20261207/balance_full_vehicle_description")
 sys.path.insert(0, str(TASK_DIR / "training"))
 
 from full_vehicle_env import ALL_ZONES, FullVehicleBalanceBatch, FullVehicleDynamics
-from train_full_vehicle import ActorCritic, warmstart_from_chassis_ckpt
+from train_full_vehicle import ActorCritic, RunningMeanStd
 
 SCENE_PATH = TASK_DIR / "simulation" / "balance_full_multiscene.xml"
 RUNS_ROOT = TASK_DIR / "runs"
-LIVE_RUN_DIR = TASK_DIR / "runs" / "full_vehicle_multiscene"
+LIVE_RUN_DIR = TASK_DIR / "runs" / "full_vehicle_v3_2_springless"
 LIVE_METRICS = LIVE_RUN_DIR / "metrics.jsonl"
 LIVE_CKPT = LIVE_RUN_DIR / "checkpoint.pt"
 BEST_CKPT = LIVE_RUN_DIR / "best.pt"
@@ -113,6 +113,8 @@ def read_concurrent_status():
 
 
 def resolve_active_run_dir(conc_info=None) -> Path:
+    if LIVE_RUN_DIR.is_dir():
+        return LIVE_RUN_DIR
     if conc_info and conc_info.get("best_worker"):
         cand = RUNS_ROOT / str(conc_info["best_worker"])
         if cand.is_dir():
@@ -257,7 +259,8 @@ def load_metrics_history(run_dir: Path | None = None):
 
 def main():
     params = FullVehicleDynamics(
-        gas_spring_force=250.0,
+        gas_spring_force=0.0,
+        hip_span=0.35,
         curriculum=1,
         obs_delay_steps=0,
         action_delay_steps=0,
@@ -269,11 +272,16 @@ def main():
     env = FullVehicleBalanceBatch(SCENE_PATH, num_envs=5, threads=1, seed=2029, tuning=params)
     d_viz = mj.MjData(env.m)
     export_static_terrain(env, d_viz)
-    body_names = [mj.mj_id2name(env.m, mj.mjtObj.mjOBJ_BODY, b) for b in range(1, env.m.nbody)]
+    main_body_ids = [
+        b for b in range(1, env.m.nbody)
+        if not (mj.mj_id2name(env.m, mj.mjtObj.mjOBJ_BODY, b) or "").startswith("gw_")
+    ]
+    body_names = [mj.mj_id2name(env.m, mj.mjtObj.mjOBJ_BODY, b) for b in main_body_ids]
 
     device = torch.device("cpu")
     net = ActorCritic(env.obs_dim, env.priv_dim, env.frame_dim, arch="history_encoder").to(device)
     net.eval()
+    obs_rms: RunningMeanStd | None = None
 
     loaded_path = ""
     loaded_mtime = 0.0
@@ -281,7 +289,7 @@ def main():
     warmstarted = False
 
     def maybe_reload(active_dir: Path):
-        nonlocal loaded_path, loaded_mtime, ckpt_steps, warmstarted
+        nonlocal loaded_path, loaded_mtime, ckpt_steps, warmstarted, obs_rms
         b_ckpt = active_dir / "best.pt"
         l_ckpt = active_dir / "checkpoint.pt"
         ckpt = b_ckpt if b_ckpt.is_file() else (l_ckpt if l_ckpt.is_file() else (BEST_CKPT if BEST_CKPT.is_file() else (LIVE_CKPT if LIVE_CKPT.is_file() else None)))
@@ -292,6 +300,14 @@ def main():
                 if p_str != loaded_path or st.st_mtime > loaded_mtime + 1e-3:
                     snap = torch.load(ckpt, map_location=device, weights_only=False)
                     net.load_state_dict(snap["model"])
+                    rms_sd = snap.get("obs_rms")
+                    if rms_sd is not None:
+                        rms = RunningMeanStd(env.obs_dim).to(device)
+                        rms.load_state_dict(rms_sd)
+                        rms.eval()
+                        obs_rms = rms
+                    else:
+                        obs_rms = None
                     lvl = int(snap.get("curriculum_level", 0))
                     if lvl != env.curriculum_level:
                         env.set_curriculum_level(lvl)
@@ -301,12 +317,6 @@ def main():
                     ckpt_steps = int(snap.get("step", 0))
                     warmstarted = True
                     return
-            except Exception:
-                pass
-        if not warmstarted and CHASSIS_WARMSTART.is_file():
-            try:
-                warmstart_from_chassis_ckpt(net, CHASSIS_WARMSTART, params.frame_stack)
-                warmstarted = True
             except Exception:
                 pass
 
@@ -346,7 +356,10 @@ def main():
 
         obs = env.observe()
         with torch.no_grad():
-            a = net.actor_mean(torch.as_tensor(obs, dtype=torch.float32)).tanh().numpy()
+            obs_t = torch.as_tensor(obs, dtype=torch.float32)
+            if obs_rms is not None:
+                obs_t = obs_rms.normalize(obs_t)
+            a = net.actor_mean(obs_t).tanh().numpy()
 
         old_age = int(env.age[viz_env])
         obs, _, _, fail, trunc, _, _, info = env.step(a)
@@ -366,7 +379,7 @@ def main():
             rq, rv = env.rootq, env.rootv
             pitch_deg, roll_deg = quat_to_pitch_roll_deg(d_viz.qpos[rq + 3 : rq + 7])
             bodies = []
-            for b in range(1, env.m.nbody):
+            for b in main_body_ids:
                 pos = d_viz.xpos[b]
                 quat = d_viz.xquat[b]
                 bodies.append([

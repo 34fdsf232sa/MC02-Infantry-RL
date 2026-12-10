@@ -29,17 +29,19 @@
     <mesh name="right_upper_tie_cad_mesh" file="right_upper_tie.stl" />
     <mesh name="gimbal_yaw_link_cad_mesh" file="gimbal_yaw_link.stl" />
     <mesh name="gimbal_pitch_link_cad_mesh" file="gimbal_pitch_link.stl" />
+    <mesh name="guide_wheel_40x10_mesh" file="guide_wheel_40x10.stl" />
+    <mesh name="guide_wheel_30x10_mesh" file="guide_wheel_30x10.stl" />
   </asset>
   <worldbody>
     <light pos="0 -2 3.5" dir="0 .35 -1" directional="true" />
     <geom name="ground" type="plane" size="5 5 .05" rgba=".63 .65 .67 1" contype="1" conaffinity="2" />
     <body name="base_link" pos="0 0 0.3445310237">
       <freejoint name="floating_base" />
-      <inertial pos="-0.02145159301 -0.002484014385 -0.05215302666" mass="10.68157731" fullinertia="0.1436696536 0.1289823639 0.214283321 -0.002135078141 -0.005458490614 0.001549628049" />
+      <inertial pos="-0.02145159301 -0.002484014385 -0.05215302666" mass="10.44957731" fullinertia="0.1436696536 0.1289823639 0.214283321 -0.002135078141 -0.005458490614 0.001549628049" />
       <geom name="base_link_visual" type="mesh" mesh="base_link_cad_mesh" contype="0" conaffinity="0" group="0" rgba="0.23 0.28 0.35 1" />
-      <geom name="base_link_collision_0" type="box" pos="-0.06970494986 -0.2097783089 -0.1072783396" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.1676657647 0.06758768111 0.1327772439" />
-      <geom name="base_link_collision_1" type="box" pos="-0.05590723455 0.209528327 -0.1004454866" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.1815669537 0.0678376779 0.1259135008" />
-      <geom name="base_link_collision_2" type="box" pos="-0.01381506771 0 -0.06790913641" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.2391849309 0.2214000076 0.1190908551" />
+      <geom name="base_link_collision_0" type="box" pos="-0.005 -0.208 -0.036" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" friction="0.30 0.003 0.001" size="0.13 0.067 0.06" />
+      <geom name="base_link_collision_1" type="box" pos="-0.005 0.208 -0.036" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" friction="0.30 0.003 0.001" size="0.13 0.067 0.06" />
+      <geom name="base_link_collision_2" type="box" pos="0 0 -0.045" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" friction="0.30 0.003 0.001" size="0.185 0.135 0.093" />
       <body name="left_thigh" pos="-7.17519304e-10 0.161040635 5.800915304e-15">
         <joint name="left_rear_hip" type="hinge" axis="0 1 0" range="-0.8 0.8" armature=".0012" damping=".045" />
         <inertial pos="-0.08969354768 -0.009161708988 -0.04415104358" mass="0.4497479605" fullinertia="0.0008090155388 0.003445992043 0.002666463504 3.908092337e-05 -0.001260856779 1.922682507e-05" />
@@ -140,6 +142,70 @@
           <geom name="gimbal_pitch_link_collision_0" type="box" pos="0.05862706155 1.347064972e-05 0.05858940631" euler="0 0 0" group="3" rgba=".4 .6 .8 .25" contype="2" conaffinity="1" size="0.1006294489 0.06468234211 0.07452623546" />
         </body>
       </body>
+      <body name="gw_axle_a1" pos="-0.246 0 -0.1">
+        <joint name="gw_axle_a1_jnt" type="hinge" axis="0 1 0" damping="0.001" armature="0.0001" frictionloss="0.001" />
+        <inertial pos="0 0 0" mass="0.036" diaginertia="0.000246064 7.2e-06 0.000246064" />
+        <geom name="gw_fly_rl_visual" type="mesh" mesh="guide_wheel_40x10_mesh" pos="0 0.082 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_fly_rl_collision" type="cylinder" pos="0 0.082 0" euler="1.570796327 0 0" size="0.020 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_fly_rr_visual" type="mesh" mesh="guide_wheel_40x10_mesh" pos="0 -0.082 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_fly_rr_collision" type="cylinder" pos="0 -0.082 0" euler="1.570796327 0 0" size="0.020 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+      </body>
+      <body name="gw_axle_a2" pos="-0.20526 0 -0.15233">
+        <joint name="gw_axle_a2_jnt" type="hinge" axis="0 1 0" damping="0.001" armature="0.0001" frictionloss="0.001" />
+        <inertial pos="0 0 0" mass="0.04" diaginertia="0.0003023025 4.52e-06 0.0003023025" />
+        <geom name="gw_low_rl_in_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 0.07025 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_low_rl_in_collision" type="cylinder" pos="0 0.07025 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_low_rl_out_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 0.10025 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_low_rl_out_collision" type="cylinder" pos="0 0.10025 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_low_rr_in_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 -0.07025 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_low_rr_in_collision" type="cylinder" pos="0 -0.07025 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_low_rr_out_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 -0.10025 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_low_rr_out_collision" type="cylinder" pos="0 -0.10025 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+      </body>
+      <body name="gw_axle_a3" pos="-0.06 0 -0.178">
+        <joint name="gw_axle_a3_jnt" type="hinge" axis="0 1 0" damping="0.001" armature="0.0001" frictionloss="0.001" />
+        <inertial pos="0 0 0" mass="0.04" diaginertia="0.0001435525 4.52e-06 0.0001435525" />
+        <geom name="gw_belly_rl_in_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 0.05025 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_belly_rl_in_collision" type="cylinder" pos="0 0.05025 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_belly_rl_out_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 0.06725 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_belly_rl_out_collision" type="cylinder" pos="0 0.06725 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_belly_rr_in_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 -0.05025 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_belly_rr_in_collision" type="cylinder" pos="0 -0.05025 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_belly_rr_out_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 -0.06725 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_belly_rr_out_collision" type="cylinder" pos="0 -0.06725 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+      </body>
+      <body name="gw_axle_a4" pos="0.06 0 -0.178">
+        <joint name="gw_axle_a4_jnt" type="hinge" axis="0 1 0" damping="0.001" armature="0.0001" frictionloss="0.001" />
+        <inertial pos="0 0 0" mass="0.04" diaginertia="0.0001435525 4.52e-06 0.0001435525" />
+        <geom name="gw_belly_fl_in_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 0.05025 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_belly_fl_in_collision" type="cylinder" pos="0 0.05025 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_belly_fl_out_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 0.06725 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_belly_fl_out_collision" type="cylinder" pos="0 0.06725 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_belly_fr_in_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 -0.05025 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_belly_fr_in_collision" type="cylinder" pos="0 -0.05025 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_belly_fr_out_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 -0.06725 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_belly_fr_out_collision" type="cylinder" pos="0 -0.06725 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+      </body>
+      <body name="gw_axle_a5" pos="0.20526 0 -0.15233">
+        <joint name="gw_axle_a5_jnt" type="hinge" axis="0 1 0" damping="0.001" armature="0.0001" frictionloss="0.001" />
+        <inertial pos="0 0 0" mass="0.04" diaginertia="0.0002535525 4.52e-06 0.0002535525" />
+        <geom name="gw_low_fl_in_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 0.07025 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_low_fl_in_collision" type="cylinder" pos="0 0.07025 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_low_fl_out_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 0.08725 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_low_fl_out_collision" type="cylinder" pos="0 0.08725 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_low_fr_in_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 -0.07025 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_low_fr_in_collision" type="cylinder" pos="0 -0.07025 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_low_fr_out_visual" type="mesh" mesh="guide_wheel_30x10_mesh" pos="0 -0.08725 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_low_fr_out_collision" type="cylinder" pos="0 -0.08725 0" euler="1.570796327 0 0" size="0.015 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+      </body>
+      <body name="gw_axle_a6" pos="0.21817 0 -0.09872">
+        <joint name="gw_axle_a6_jnt" type="hinge" axis="0 1 0" damping="0.001" armature="0.0001" frictionloss="0.001" />
+        <inertial pos="0 0 0" mass="0.036" diaginertia="0.000246064 7.2e-06 0.000246064" />
+        <geom name="gw_fly_fl_visual" type="mesh" mesh="guide_wheel_40x10_mesh" pos="0 0.082 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_fly_fl_collision" type="cylinder" pos="0 0.082 0" euler="1.570796327 0 0" size="0.020 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+        <geom name="gw_fly_fr_visual" type="mesh" mesh="guide_wheel_40x10_mesh" pos="0 -0.082 0" contype="0" conaffinity="0" group="0" rgba="0.14 0.15 0.18 1" />
+        <geom name="gw_fly_fr_collision" type="cylinder" pos="0 -0.082 0" euler="1.570796327 0 0" size="0.020 0.005" contype="2" conaffinity="1" group="3" rgba=".2 .8 .4 .35" friction="0.35 0.002 0.001" solref=".008 1" solimp=".90 .96 .001" />
+      </body>
     </body>
   </worldbody>
   <equality>
@@ -169,6 +235,6 @@
     <motor name="gimbal_pitch" joint="gimbal_pitch" gear="1" ctrlrange="-6 6" />
   </actuator>
   <keyframe>
-    <key name="stand" qpos="0.021691623917 0 0.436871074497 0.999896527545 0 -0.0143852078289 0 -0.225684608402 0.542200807804 -0.00377719667387 0.539927521891 -0.540521186656 0.424639300361 -0.53916113455 -0.225222756042 0.541376298796 -0.00344349860676 0.539101838102 -0.539700308411 0.424156987227 -0.538483398364 -9.47186115356e-06 -0.000241881546333" ctrl="-1.180917208 0.3529525342 -0.7097742654 -0.1782845381 0 0 0.006474538994 -0.4502987648" />
+    <key name="stand" qpos="0.021691623917 0 0.436871074497 0.999896527545 0 -0.0143852078289 0 -0.225684608402 0.542200807804 -0.00377719667387 0.539927521891 -0.540521186656 0.424639300361 -0.53916113455 -0.225222756042 0.541376298796 -0.00344349860676 0.539101838102 -0.539700308411 0.424156987227 -0.538483398364 -9.47186115356e-06 -0.000241881546333 0 0 0 0 0 0" ctrl="-1.180917208 0.3529525342 -0.7097742654 -0.1782845381 0 0 0.006474538994 -0.4502987648" />
   </keyframe>
 </mujoco>

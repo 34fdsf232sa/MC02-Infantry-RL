@@ -22,18 +22,22 @@ TASK_DIR = Path("/root/balance_task_20261207/balance_full_vehicle_description")
 sys.path.insert(0, str(TASK_DIR / "training"))
 
 from full_vehicle_env import FullVehicleBalanceBatch, FullVehicleDynamics
-from train_full_vehicle import ActorCritic, warmstart_from_chassis_ckpt
+from train_full_vehicle import ActorCritic, RunningMeanStd
 
 SCENE_PATH = TASK_DIR / "simulation" / "balance_full_multiscene.xml"
 RUNS_ROOT = TASK_DIR / "runs"
 CONCURRENT_STATUS = RUNS_ROOT / "concurrent_status.json"
-RUN_DIR = TASK_DIR / "runs" / "full_vehicle_multiscene"
+RUN_DIR = TASK_DIR / "runs" / "full_vehicle_v3_2_springless"
 LIVE_CKPT = RUN_DIR / "checkpoint.pt"
 BEST_CKPT = RUN_DIR / "best.pt"
 CHASSIS_WARMSTART = Path("/root/balance_task_20261207/chassis_warmstart/best.pt")
 
 
 def pick_best_ckpt() -> Path | None:
+    if BEST_CKPT.is_file():
+        return BEST_CKPT
+    if LIVE_CKPT.is_file():
+        return LIVE_CKPT
     if CONCURRENT_STATUS.is_file():
         try:
             data = json.loads(CONCURRENT_STATUS.read_text(encoding="utf-8"))
@@ -63,7 +67,8 @@ FRAME_DT = 1.0 / TARGET_FPS
 
 def main():
     params = FullVehicleDynamics(
-        gas_spring_force=250.0,
+        gas_spring_force=0.0,
+        hip_span=0.35,
         scenes="slopes,steps,rough,mixed",
         curriculum=0,
         obs_delay_steps=0,
@@ -84,13 +89,14 @@ def main():
     device = torch.device("cpu")
     net = ActorCritic(env.obs_dim, env.priv_dim, env.frame_dim, arch="history_encoder").to(device)
     net.eval()
+    obs_rms: RunningMeanStd | None = None
 
     loaded_path = ""
     loaded_mtime = 0.0
     warmstarted = False
 
     def maybe_reload():
-        nonlocal loaded_path, loaded_mtime, warmstarted
+        nonlocal loaded_path, loaded_mtime, warmstarted, obs_rms
         ckpt = pick_best_ckpt()
         if ckpt is not None:
             try:
@@ -99,6 +105,14 @@ def main():
                 if p_str != loaded_path or st.st_mtime > loaded_mtime + 1e-3:
                     snap = torch.load(ckpt, map_location=device, weights_only=False)
                     net.load_state_dict(snap["model"])
+                    rms_sd = snap.get("obs_rms")
+                    if rms_sd is not None:
+                        rms = RunningMeanStd(env.obs_dim).to(device)
+                        rms.load_state_dict(rms_sd)
+                        rms.eval()
+                        obs_rms = rms
+                    else:
+                        obs_rms = None
                     lvl = int(snap.get("curriculum_level", 0))
                     if lvl != env.curriculum_level:
                         env.set_curriculum_level(lvl)
@@ -106,12 +120,6 @@ def main():
                     loaded_mtime = st.st_mtime
                     warmstarted = True
                     return
-            except Exception:
-                pass
-        if not warmstarted and CHASSIS_WARMSTART.is_file():
-            try:
-                warmstart_from_chassis_ckpt(net, CHASSIS_WARMSTART, params.frame_stack)
-                warmstarted = True
             except Exception:
                 pass
 
@@ -157,7 +165,10 @@ def main():
 
             for _ in range(steps_per_frame):
                 with torch.no_grad():
-                    a = net.actor_mean(torch.as_tensor(obs, dtype=torch.float32)).tanh().numpy()
+                    obs_t = torch.as_tensor(obs, dtype=torch.float32)
+                    if obs_rms is not None:
+                        obs_t = obs_rms.normalize(obs_t)
+                    a = net.actor_mean(obs_t).tanh().numpy()
                 obs, _, _, _, _, _, _, _ = env.step(a)
 
             with viewer.lock():
