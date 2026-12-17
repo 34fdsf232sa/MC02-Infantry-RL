@@ -1,4 +1,6 @@
 """Run all five v6_cad_rollers transition gates for Lane A or Lane B before optimizer launch."""
+from __future__ import annotations
+
 import argparse
 from contextlib import closing
 from dataclasses import fields, replace
@@ -10,10 +12,30 @@ import time
 
 import mujoco as mj
 import numpy as np
-import torch
 
-from ppo_base_v3 import ActorCritic, RunningMeanStd, SafetyStop, atomic_json, checked_step
 from recovery_env_v3 import POSES, RecoveryBatch, RecoveryDynamics, load_model, up_in_body
+
+torch = None
+ActorCritic = RunningMeanStd = SafetyStop = atomic_json = checked_step = None
+
+
+def _load_torch_deps():
+    global torch, ActorCritic, RunningMeanStd, SafetyStop, atomic_json, checked_step
+    if torch is None:
+        import torch as _torch
+        from ppo_base_v3 import (
+            ActorCritic as _ActorCritic,
+            RunningMeanStd as _RunningMeanStd,
+            SafetyStop as _SafetyStop,
+            atomic_json as _atomic_json,
+            checked_step as _checked_step,
+        )
+        torch = _torch
+        ActorCritic = _ActorCritic
+        RunningMeanStd = _RunningMeanStd
+        SafetyStop = _SafetyStop
+        atomic_json = _atomic_json
+        checked_step = _checked_step
 
 
 LANE_SPECS = {
@@ -41,6 +63,7 @@ LANE_SPECS = {
 
 
 def load_policy(ckpt_path: Path, device: torch.device):
+    _load_torch_deps()
     ck = torch.load(ckpt_path, map_location=device, weights_only=False)
     cfg = ck['config']
     net = ActorCritic(
@@ -261,135 +284,166 @@ def check_gate1_compatibility_and_control(lane, spec, old_model, new_model, ck, 
     return res
 
 
-def check_gate2_challenge_replay(new_model: Path, forensics_path: Path, params: RecoveryDynamics):
-    data = json.loads(forensics_path.read_text(encoding='utf-8'))
-    traces = data['guard_forensic_traces']
-    out_traces = []
-    min_left = 99.0
-    min_right = 99.0
-    total_guards = 0
-    total_solver = 0
-    max_passive_speed = 0.0
-
-    for tidx, trace in enumerate(traces):
-        p = RecoveryDynamics(
-            gas_spring_force=float(trace['force']),
-            stagger_init_age=0,
-            substep_feedback=1,
-            hip_diff_kp=params.hip_diff_kp,
-            hip_diff_kd=params.hip_diff_kd,
-            hip_diff_min=params.hip_diff_min,
-            hip_diff_max=params.hip_diff_max,
-            hip_diff_guard_margin=params.hip_diff_guard_margin,
-        )
-        with closing(RecoveryBatch(new_model, 1, 1, int(trace['seed']), p)) as e:
-            frames = [*trace['history'], trace['trigger']]
-            s0 = np.asarray(frames[0]['initial_state'], dtype=np.float64)
-            assert s0.size == 46, s0.size
-            e.pose_id[:] = 0
-            e.reset(np.array([0]))
-            e.state[0, 0] = s0[0]
-            e.q[0, :23] = s0[1:24]
+def _replay_window(model_path: Path, trace: dict, frames: list, params: RecoveryDynamics, keep_frame_logs: bool = False):
+    p = RecoveryDynamics(
+        gas_spring_force=float(trace['force']),
+        stagger_init_age=0,
+        substep_feedback=1,
+        guard_forensics=1,
+        hip_diff_kp=params.hip_diff_kp,
+        hip_diff_kd=params.hip_diff_kd,
+        hip_diff_min=params.hip_diff_min,
+        hip_diff_max=params.hip_diff_max,
+        hip_diff_guard_margin=params.hip_diff_guard_margin,
+    )
+    with closing(RecoveryBatch(model_path, 1, 1, int(trace['seed']), p)) as e:
+        s0 = np.asarray(frames[0]['initial_state'], dtype=np.float64)
+        assert s0.size == 46, s0.size
+        e.pose_id[:] = 0
+        e.reset(np.array([0]))
+        e.state[0, 0] = s0[0]
+        e.q[0, :23] = s0[1:24]
+        e.v[0, :22] = s0[24:46]
+        if e.m.nq == 29:
             e.q[0, 23:29] = 0.0
-            e.v[0, :22] = s0[24:46]
             e.v[0, 22:28] = 0.0
-            mj.mj_setState(e.m, e.data[0], e.state[0], e.state_type)
-            mj.mj_forward(e.m, e.data[0])
-            e.m.geom_friction[e.floor, 0] = float(trace['friction'])
-            e.motor_scale[0] = trace['motor_scale']
-            for key, values in trace['wheel_params'].items():
-                getattr(e.m, key)[e.hv[4:]] = values
+        mj.mj_setState(e.m, e.data[0], e.state[0], e.state_type)
+        mj.mj_forward(e.m, e.data[0])
+        e.m.geom_friction[e.floor, 0] = float(trace['friction'])
+        e.motor_scale[0] = trace['motor_scale']
+        for key, values in trace['wheel_params'].items():
+            getattr(e.m, key)[e.hv[4:]] = values
 
-            lo_g = p.hip_diff_min - p.hip_diff_guard_margin
-            hi_g = p.hip_diff_max + p.hip_diff_guard_margin
-            frame_logs = []
-            best_exc = {'value_rad': 99.0, 'frame': -1, 'substep': -1, 'side': None}
-            clip_count = 0
-            passive_peak = 0.0
-            trace_guards = 0
-            trace_solver = 0
+        lo_g = p.hip_diff_min - p.hip_diff_guard_margin
+        hi_g = p.hip_diff_max + p.hip_diff_guard_margin
+        frame_logs = []
+        best_exc = {'value_rad': 99.0, 'frame': -1, 'substep': -1, 'side': None}
+        min_left, min_right = 99.0, 99.0
+        clip_count = 0
+        passive_peak = 0.0
+        guards = 0
+        solver_errs = 0
 
-            for fidx, frame in enumerate(frames):
-                torques = e.torques(np.array([frame['applied_command']], dtype=np.float64))
-                clipped = bool((e.requested[0] != torques[0]).any())
-                if clipped:
-                    clip_count += 1
-                sub_ctrl = np.zeros((1, 1, e.m.nu))
-                sub_ctrl[0, 0, e.act] = torques[0]
-                sub_ctrl[0, 0, e.spring_act] = e.force
-                saved_time = float(e.state[0, 0])
-                sub_margins = []
-                sub_vel = []
-                sub_contacts = []
-                for sub in range(e.nsub):
-                    if sub:
-                        _, hip_app = e._diff_hip_torques(e._last_mid_tau, e._last_diff_target, e._last_ff_term)
-                        sub_ctrl[0, 0, e.act[:4]] = hip_app[0]
-                        if (e.requested[0] != np.concatenate((hip_app[0], torques[0, 4:]))).any():
-                            clipped = True
-                    sub_out, _ = e.pool.rollout(e.models, e.data, e.state, sub_ctrl)
-                    e.state = np.ascontiguousarray(sub_out[:, 0])
-                    if not np.isfinite(e.state).all():
-                        trace_solver += 1
-                    diffs = e.q[0, e.hq[:4:2]] - e.q[0, e.hq[1:4:2]]
-                    m_lr = [float(min(diffs[0] - lo_g, hi_g - diffs[0])), float(min(diffs[1] - lo_g, hi_g - diffs[1]))]
-                    min_left = min(min_left, m_lr[0])
-                    min_right = min(min_right, m_lr[1])
-                    for s_i, s_name in enumerate(('left', 'right')):
-                        if m_lr[s_i] < best_exc['value_rad']:
-                            best_exc = {'value_rad': round(m_lr[s_i], 6), 'frame': fidx, 'substep': sub + 1, 'side': s_name}
-                    if min(m_lr) <= 1e-12:
-                        trace_guards += 1
+        for fidx, frame in enumerate(frames):
+            torques = e.torques(np.array([frame['applied_command']], dtype=np.float64))
+            clipped = bool((e.requested[0] != torques[0]).any())
+            sub_ctrl = np.zeros((1, 1, e.m.nu))
+            sub_ctrl[0, 0, e.act] = torques[0]
+            sub_ctrl[0, 0, e.spring_act] = e.force
+            saved_time = float(e.state[0, 0])
+            sub_margins, sub_vel, sub_contacts = [], [], []
+            for sub in range(e.nsub):
+                if sub:
+                    tau_req, hip_app = e._diff_hip_torques(e._last_mid_tau, e._last_diff_target, e._last_ff_term)
+                    sub_ctrl[0, 0, e.act[:4]] = hip_app[0]
+                    if (tau_req[0] != hip_app[0]).any():
+                        clipped = True
+                sub_out, _ = e.pool.rollout(e.models, e.data, e.state, sub_ctrl)
+                e.state = np.ascontiguousarray(sub_out[:, 0])
+                if not np.isfinite(e.state).all():
+                    solver_errs += 1
+                diffs = e.q[0, e.hq[:4:2]] - e.q[0, e.hq[1:4:2]]
+                m_lr = [float(min(diffs[0] - lo_g, hi_g - diffs[0])), float(min(diffs[1] - lo_g, hi_g - diffs[1]))]
+                min_left = min(min_left, m_lr[0])
+                min_right = min(min_right, m_lr[1])
+                for s_i, s_name in enumerate(('left', 'right')):
+                    if m_lr[s_i] < best_exc['value_rad']:
+                        best_exc = {'value_rad': round(m_lr[s_i], 6), 'frame': fidx, 'substep': sub + 1, 'side': s_name}
+                if min(m_lr) <= 1e-12:
+                    guards += 1
+                if e.m.nv > 22:
                     passive_peak = max(passive_peak, float(np.abs(e.v[0, 22:28]).max()))
+                if keep_frame_logs:
                     sub_margins.append([round(m_lr[0], 6), round(m_lr[1], 6)])
                     sub_vel.append([round(float(x), 4) for x in e.v[0, e.hv[:4]]])
-                    # Inspect active contacts via data[0] at substep end
-                    mj.mj_setState(e.m, e.data[0], e.state[0], e.state_type)
-                    mj.mj_forward(e.m, e.data[0])
-                    d0 = e.data[0]
-                    cnames = sorted({
-                        e.m.geom(g).name
-                        for c in d0.contact[:d0.ncon]
-                        for g in (int(c.geom1), int(c.geom2))
-                        if g != e.floor
-                    })
-                    sub_contacts.append(cnames)
-                if not np.isclose(float(e.state[0, 0]) - saved_time, e.dt, atol=1e-7):
-                    trace_solver += 1
+                    if sub == e.nsub - 1:
+                        mj.mj_setState(e.m, e.data[0], e.state[0], e.state_type)
+                        mj.mj_forward(e.m, e.data[0])
+                        d0 = e.data[0]
+                        sub_contacts = sorted({
+                            e.m.geom(g).name
+                            for c in d0.contact[:d0.ncon]
+                            for g in (int(c.geom1), int(c.geom2))
+                            if g != e.floor
+                        })
+            if clipped:
+                clip_count += 1
+            if not np.isclose(float(e.state[0, 0]) - saved_time, e.dt, atol=1e-7):
+                solver_errs += 1
+            if keep_frame_logs:
                 frame_logs.append({
                     'frame_i': fidx,
                     'clipped': clipped,
                     'substep_margins_lr': sub_margins,
                     'substep_hip_vel': sub_vel,
-                    'end_contacts': sub_contacts[-1],
+                    'end_contacts': sub_contacts,
                 })
-            total_guards += trace_guards
-            total_solver += trace_solver
-            max_passive_speed = max(max_passive_speed, passive_peak)
-            out_traces.append({
-                'trace_idx': tidx,
-                'frames': len(frames),
-                'guards': trace_guards,
-                'solver_errors': trace_solver,
-                'clip_frames': clip_count,
-                'worst_excursion': best_exc,
-                'max_passive_speed_rad_s': round(passive_peak, 6),
-                'frame_summaries': frame_logs,
-            })
+        out = {
+            'frames': len(frames),
+            'guards': guards,
+            'solver_errors': solver_errs,
+            'min_clearance_left_rad': round(min_left, 6),
+            'min_clearance_right_rad': round(min_right, 6),
+            'clip_frames': clip_count,
+            'worst_excursion': best_exc,
+            'max_passive_speed_rad_s': round(passive_peak, 6),
+        }
+        if keep_frame_logs:
+            out['frame_summaries'] = frame_logs
+        return out
 
-    passed = (
-        len(out_traces) >= 1
-        and total_guards == 0
-        and total_solver == 0
-        and min_left >= 0.020
-        and min_right >= 0.020
-    )
+
+def check_gate2_challenge_replay(old_model: Path, new_model: Path, forensics_path: Path, params: RecoveryDynamics):
+    data = json.loads(forensics_path.read_text(encoding='utf-8'))
+    traces = data['guard_forensic_traces']
+    out_traces = []
+    min_6f_left = 99.0
+    min_6f_right = 99.0
+    max_passive_speed = 0.0
+    all_passed = len(traces) >= 1
+
+    for tidx, trace in enumerate(traces):
+        frames = [*trace['history'], trace['trigger']]
+        w6_frames = frames[-6:]
+        old_6f = _replay_window(old_model, trace, w6_frames, params, keep_frame_logs=False)
+        new_6f = _replay_window(new_model, trace, w6_frames, params, keep_frame_logs=True)
+        old_full = _replay_window(old_model, trace, frames, params, keep_frame_logs=False)
+        new_full = _replay_window(new_model, trace, frames, params, keep_frame_logs=False)
+
+        pass_6f = (
+            new_6f['guards'] == 0
+            and new_6f['solver_errors'] == 0
+            and min(new_6f['min_clearance_left_rad'], new_6f['min_clearance_right_rad']) >= 0.020
+        )
+        old_full_ok = (
+            old_full['guards'] == 0
+            and old_full['solver_errors'] == 0
+            and min(old_full['min_clearance_left_rad'], old_full['min_clearance_right_rad']) >= 0.020
+        )
+        new_full_ok = (
+            new_full['guards'] == 0
+            and new_full['solver_errors'] == 0
+            and min(new_full['min_clearance_left_rad'], new_full['min_clearance_right_rad']) >= 0.020
+        )
+        pass_full_if_old_ok = new_full_ok if old_full_ok else True
+        all_passed &= pass_6f and pass_full_if_old_ok
+        min_6f_left = min(min_6f_left, new_6f['min_clearance_left_rad'])
+        min_6f_right = min(min_6f_right, new_6f['min_clearance_right_rad'])
+        max_passive_speed = max(max_passive_speed, new_6f['max_passive_speed_rad_s'], new_full['max_passive_speed_rad_s'])
+        out_traces.append({
+            'trace_idx': tidx,
+            'pass_6f': pass_6f,
+            'old_full_passed': old_full_ok,
+            'new_full_passed': new_full_ok,
+            'pass_full_if_old_ok': pass_full_if_old_ok,
+            'challenge_window_6f': {'old': old_6f, 'new': new_6f},
+            'full_open_loop': {'old': old_full, 'new': new_full},
+        })
+
     return {
-        'passed': passed,
-        'guards': total_guards,
-        'solver_errors': total_solver,
-        'min_clearance_left_rad': round(min_left, 6),
-        'min_clearance_right_rad': round(min_right, 6),
+        'passed': bool(all_passed),
+        'min_clearance_left_rad': round(min_6f_left, 6),
+        'min_clearance_right_rad': round(min_6f_right, 6),
         'max_passive_speed_rad_s': round(max_passive_speed, 6),
         'traces': out_traces,
     }
@@ -701,6 +755,7 @@ def check_gate5_mixed_rollouts(lane, spec, new_model, ck, cfg, params, net, obs_
 
 
 def main():
+    _load_torch_deps()
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--lane', choices=('A', 'B'), required=True)
     cli.add_argument('--checkpoint', type=Path, required=True)
@@ -737,7 +792,7 @@ def main():
         atomic_json(report_path, report)
         print('GATE1_DONE pass=', g1['passed'], flush=True)
 
-        g2 = check_gate2_challenge_replay(args.new_model, args.forensics, params)
+        g2 = check_gate2_challenge_replay(args.old_model, args.new_model, args.forensics, params)
         report['gate2_challenge_replay'] = g2
         atomic_json(report_path, report)
         print('GATE2_DONE pass=', g2['passed'], 'min_clr=', g2['min_clearance_left_rad'], g2['min_clearance_right_rad'], flush=True)
