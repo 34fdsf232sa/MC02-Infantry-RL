@@ -1039,10 +1039,10 @@ class RecoveryBatch:
             return raw.copy(), g
         self.stand_ref_xy = np.where((g <= 0.0)[:, None], self.q[:, :2], self.stand_ref_xy)
         hips = self.q[:, self.hq[:4]].reshape(-1, 2, 2)
-        q_mid = hips.mean((1, 2))
+        e = hips.mean(axis=2) - self.nom_mid
         v_mid = self.v[:, self.hv[:4]].reshape(-1, 2, 2).mean((1, 2))
         pitch = np.arctan2(-ub[:, 0], np.clip(ub[:, 2], 1e-6, 1.0))
-        dmid = np.arctan2(np.sin(q_mid - self.nom_mid), np.cos(q_mid - self.nom_mid))
+        dmid = np.arctan2(np.sin(e), np.cos(e)).mean(axis=1)
         theta = pitch + 0.5 * dmid
         dtheta = self.v[:, 4] + 0.5 * v_mid
         v_body = world_to_body(self.q[:, 3:7], self.v[:, :3])[:, 0]

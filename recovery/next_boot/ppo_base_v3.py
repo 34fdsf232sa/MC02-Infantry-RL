@@ -1170,6 +1170,7 @@ def main(args, evaluate):
                 "hip_std_mean": hip_std_mean,
                 "wheel_std_mean": wheel_std_mean,
                 "head_std_mean": round(float(std_now[6:].mean().item()), 4),
+                "action_stds": [round(float(x), 6) for x in std_now.tolist()],
                 "sat_frac": round(float(np.mean(sat_fracs)) if sat_fracs else 0.0, 4),
                 "sps": (step - start_steps) / max(0.001, time.perf_counter() - t0),
                 "failures": failures,
