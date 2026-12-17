@@ -1,7 +1,7 @@
-"""Vectorized MuJoCo RL environment for the 17-link Balance Infantry Full Vehicle (v3 Springless).
+"""Vectorized MuJoCo RL environment for the 17-link Wheel-Legged Robot Full Vehicle (v3 Springless).
 
 Features:
-- Complete CAD dynamics: chassis + ammo compartment + bottom agitator + 2-DOF articulated Gimbal (minus NUC)
+- Complete CAD dynamics: chassis + upper payload bay + lower carrier + 2-DOF articulated pan-tilt Gimbal (minus NUC)
 - 4x Xiaomi Tiedan / CyberGear hip drives (32 N m peak, 26 N m working cap, 220 rpm = 23.0383 rad/s, 1:1 20T chain)
 - 2x DJI M3508 + 15.8:1 HKUST 26 wheel drives (4.2 N m cap, 61.35 rad/s) + 6-inch pneumatic tires (R=0.075 m)
 - True 0 N springless option (tendon_stiffness=0.0, tendon_damping=0.0, auto-computed springless equilibrium FF)
@@ -10,6 +10,7 @@ Features:
 """
 from __future__ import annotations
 
+from copy import copy
 from dataclasses import dataclass
 import json
 import math
@@ -97,7 +98,7 @@ class FullVehicleDynamics:
     wheel_ratio: float = 15.8
     wheel_efficiency: float = 0.85
 
-    # 2-DOF Gimbal tracking PD (GM6020 yaw + pitch shooter head)
+    # 2-DOF Gimbal pan-tilt tracking PD (yaw + pitch head)
     gimbal_active: int = 1
     yaw_limit: float = 3.0
     yaw_kp: float = 5.5
@@ -141,6 +142,42 @@ class FullVehicleDynamics:
     obs_noise_joint: float = 0.02
     obs_noise_vel: float = 0.15
 
+    # Straight tracking. Yaw thresholds are in rad/s, stagger in m, torque in Nm.
+    hip_asym_flat_weight: float = 0.20
+    hip_asym_complex_weight: float = 0.003
+    wheel_x_asym_weight: float = 1.5
+    yaw_tracking_sharpness: float = 4.0
+    zero_yaw_weight: float = 0.50
+    wheel_couple_weight: float = 0.005
+    zero_yaw_threshold: float = 0.05
+    turn_yaw_threshold: float = 0.25
+
+    # Full-scale sliding coefficients and multipliers of each wheel DOF's nominal.
+    sliding_friction_min: float = 0.45
+    sliding_friction_max: float = 1.15
+    wheel_friction_imbalance: float = 0.08
+    wheel_damping_min: float = 0.5
+    wheel_damping_max: float = 2.0
+    wheel_frictionloss_min: float = 0.4
+    wheel_frictionloss_max: float = 1.8
+    wheel_armature_min: float = 0.7
+    wheel_armature_max: float = 1.4
+
+    # Optional flat starts, with all times in seconds.
+    crouch_start_prob: float = 0.0
+    crouch_fold_min: float = 0.55
+    crouch_fold_max: float = 0.85
+    crouch_pitch_rand: float = 0.14
+    crouch_roll_rand: float = 0.08
+    crouch_ramp_s: float = 0.90
+    crouch_grace_s: float = 1.40
+    crouch_hold_cmd_s: float = 1.20
+
+    def wheel_dof_ranges(self):
+        return ((self.wheel_damping_min, self.wheel_damping_max),
+                (self.wheel_frictionloss_min, self.wheel_frictionloss_max),
+                (self.wheel_armature_min, self.wheel_armature_max))
+
 
 def multiply_quat(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     aw, av = a[:, :1], a[:, 1:]
@@ -173,8 +210,50 @@ def wrap_pi(ang: np.ndarray) -> np.ndarray:
     return (ang + math.pi) % (2.0 * math.pi) - math.pi
 
 
+def springless_equilibrium(m, dh=0.):
+    """Vertical wheel reactions. Close pins and center both axles under COM."""
+    d = mj.MjData(m)
+    mj.mj_resetDataKeyframe(m, d, m.key("stand").id)
+    d.qpos[2] += dh
+    wheels = [m.body(side + "_wheel").id for side in ("left", "right")]
+    independent = np.setdiff1d(np.arange(7, m.nq - 2), m.jnt_qposadr[m.actuator_trnid[4:6, 0]])
+
+    def residual(x):
+        d.qpos[independent] = x
+        mj.mj_forward(m, d)
+        return np.r_[d.efc_pos[:12].reshape(4, 3)[:, [0, 2]].ravel(),
+                     d.xpos[wheels, 2] - .075, d.xpos[wheels, 0] - d.subtree_com[1, 0]]
+
+    x = d.qpos[independent].copy()
+    for _ in range(12):
+        err = residual(x)
+        if abs(err).max() < 1e-12:
+            break
+        jac = np.column_stack([(residual(x + dx) - err) / 1e-7 for dx in np.eye(len(x)) * 1e-7])
+        x -= np.linalg.solve(jac, err)
+    if abs(residual(x)).max() > 1e-10:
+        raise ValueError("Springless stand IK did not converge")
+    # Generalized gravity = pins + two floor normals + motor torques.
+    cols = [d.efc_J.reshape(-1, m.nv)[:12].T]
+    for body in wheels:
+        jac = np.zeros((3, m.nv))
+        mj.mj_jacBody(m, d, jac, None, body)
+        cols.append(jac[2:, :].T)
+    cols.append(np.eye(m.nv)[:, m.jnt_dofadr[m.actuator_trnid[:, 0]]])
+    A = np.column_stack(cols)
+    forces = np.linalg.lstsq(A, d.qfrc_bias, rcond=None)[0]
+    error = np.max(abs(A @ forces - d.qfrc_bias))
+    if error > 1e-9 or min(forces[12:14]) <= 0:
+        raise ValueError("Unbalanced springless stand")
+    tau = forces[-8:-4]
+    return d, tau, error
+
+
+
 class FullVehicleBalanceBatch:
-    """Headless vectorized MuJoCo environment for full 17-link Balance Infantry RL (v3 Springless)."""
+    """Headless vectorized MuJoCo environment for full 17-link Wheel-Legged Robot RL (v3 Springless)."""
+
+    act_dim = 6
 
     def __init__(
         self,
@@ -188,7 +267,10 @@ class FullVehicleBalanceBatch:
         self._validate_params(p, num_envs, threads)
         self.params = p
         self.scene = Path(xml_path)
-        self.m = mj.MjModel.from_xml_path(str(self.scene))
+        # Avoid duplicating the large visual-only CAD meshes for each DR model.
+        spec = mj.MjSpec.from_file(str(self.scene))
+        spec.compiler.discardvisual = True
+        self.m = spec.compile()
         self._configure_gas_springs(p.gas_spring_force)
 
         self.n = int(num_envs)
@@ -213,6 +295,19 @@ class FullVehicleBalanceBatch:
         self.hv = m.jnt_dofadr[c_jnt]
         self.gq = m.jnt_qposadr[g_jnt]
         self.gv = m.jnt_dofadr[g_jnt]
+
+        # Keep m as the nominal template. A partial reset only changes its own
+        # rollout slots, including when switching back to zero randomization.
+        self._models = [m] * self.n
+        self._wheel_bodies = m.jnt_bodyid[c_jnt[4:]]
+        collides = (m.geom_contype != 0) | (m.geom_conaffinity != 0)
+        self._ground_geoms = np.flatnonzero(collides & (m.geom_bodyid == 0))
+        self._wheel_geoms = tuple(np.flatnonzero(collides & (m.geom_bodyid == b))
+                                  for b in self._wheel_bodies)
+        self._friction_geoms = np.concatenate((self._ground_geoms, *self._wheel_geoms))
+        self._nom_friction = m.geom_friction[self._friction_geoms, 0].copy()
+        self._nom_wheel_dof = np.array([x[self.hv[4:]] for x in
+                                        (m.dof_damping, m.dof_frictionloss, m.dof_armature)])
 
         free = int(np.flatnonzero(m.jnt_type == mj.mjtJoint.mjJNT_FREE)[0])
         self.rootq = int(m.jnt_qposadr[free])
@@ -246,7 +341,14 @@ class FullVehicleBalanceBatch:
         mj.mj_getState(m, ref, self.initial, self.state_type)
 
         self.gimbal_ff = np.array(m.key_ctrl[self.key, self.gimbal_act], copy=True) * self.gimbal_gain
-        if p.gas_spring_force >= 249.0:
+        if self.scene.name == "recovery_0N_springless_v3.xml":
+            if p.gas_spring_force != 0.0 or m.ntendon:
+                raise ValueError("Expected springless v3 model and zero gas spring force")
+            ref, tau, _ = springless_equilibrium(m)
+            self.nom_hips = ref.qpos[self.hq[:4]].copy()
+            mj.mj_getState(m, ref, self.initial, self.state_type)
+            self.chassis_ff = np.r_[tau, 0., 0.]
+        elif p.gas_spring_force >= 249.0:
             self.chassis_ff = np.array(m.key_ctrl[self.key, self.chassis_act], copy=True) * self.chassis_gain
         else:
             self.chassis_ff = self._solve_equilibrium_ff(p.gas_spring_force)
@@ -319,9 +421,93 @@ class FullVehicleBalanceBatch:
         self.ctbc_pulse_step = np.zeros(self.n, dtype=np.int32)
         self.ctbc_pulse_cd = np.zeros(self.n, dtype=np.int32)
 
+        if p.crouch_start_prob > 0:
+            self.crouch_bank = self._build_crouch_bank()
+            self.is_crouch_ep = np.zeros(self.n, dtype=bool)
+            self.crouch_hip_start = np.tile(self.nom_hips, (self.n, 1))
+            self.crouch_z_start = np.full(self.n, self.z0)
+            self.crouch_saved_cmd = np.zeros_like(self.cmd)
+
         self.reset(np.arange(self.n))
         self.obs_dim = self.observe().shape[1]
         self.priv_dim = self.observe_privileged().shape[1]
+
+    def _build_crouch_bank(self) -> np.ndarray:
+        """Settle the closed linkages under gravity with unpowered wheels."""
+        p, m = self.params, self.m
+        d = mj.MjData(m)
+        hips = self.chassis_act[:4]
+        rq = self.rootq
+        bank = []
+        for fold in np.linspace(p.crouch_fold_min, p.crouch_fold_max, 5):
+            target = self.nom_hips + fold * np.array([-1., 1., -1., 1.])
+            for pitch in (-.08, 0., .08):
+                mj.mj_resetData(m, d)
+                mj.mj_setState(m, d, self.initial, self.state_type)
+                d.qpos[rq+3:rq+7] = [math.cos(pitch/2), 0., math.sin(pitch/2), 0.]
+                for _ in range(500):
+                    tau = 300. * (target - d.qpos[self.hq[:4]]) - 3. * d.qvel[self.hv[:4]]
+                    d.ctrl[hips] = np.clip(tau, -24., 24.) / self.chassis_gain[:4]
+                    mj.mj_step(m, d)
+                d.qvel[:] = 0.
+                mj.mj_forward(m, d)
+                q = d.qpos
+                diff = q[self.hq[:4:2]] - q[self.hq[1:4:2]]
+                up = up_in_body(q[None, rq+3:rq+7])[0] @ self.up0
+                if not (np.isfinite(q).all() and np.isfinite(d.qacc).all() and d.ncon
+                        and .16 <= q[rq+2] <= .28 and up > math.cos(math.radians(25))
+                        and np.all((p.hip_diff_min <= diff) & (diff <= p.hip_diff_max))):
+                    raise ValueError(f"Invalid settled crouch at {fold=}, {pitch=}, z={q[rq+2]}, {up=}, {diff=}")
+                bank.append(q.copy())
+        return np.stack(bank)
+
+    def _reset_crouch(self, ids, q_yaw, spawn_xy, footprint_z):
+        p, rq = self.params, self.rootq
+        mask = (self.zone_idx[ids] == 0) & (self.rng.random(len(ids)) < p.crouch_start_prob)
+        self.is_crouch_ep[ids] = mask
+        self.crouch_hip_start[ids] = self.nom_hips
+        self.crouch_z_start[ids] = self.z0
+        self.crouch_saved_cmd[ids] = 0.
+        rows = ids[mask]
+        if not len(rows):
+            return
+        q = self.crouch_bank[self.rng.integers(len(self.crouch_bank), size=len(rows))]
+        q[:, rq:rq+2] = spawn_xy[mask]
+        q[:, rq+2] += footprint_z[mask]
+        pitch = self.rng.uniform(-p.crouch_pitch_rand, p.crouch_pitch_rand, len(rows))
+        roll = self.rng.uniform(-p.crouch_roll_rand, p.crouch_roll_rand, len(rows))
+        cp, sp = np.cos(pitch/2), np.sin(pitch/2)
+        cr, sr = np.cos(roll/2), np.sin(roll/2)
+        tilt = np.stack((cp*cr, cp*sr, sp*cr, -sp*sr), axis=1)
+        rot = slice(rq+3, rq+7)
+        # A full roll/pitch sample can lift the opposite wheel by several
+        # centimetres. Back off the tilt when floor clearance would require
+        # dropping the folded linkage more than 4 mm at episode start.
+        d = self.d[0]
+        for pose, yaw, delta in zip(q, q_yaw[mask], tilt):
+            settled = pose[rot].copy()
+            for _ in range(8):
+                mj.mju_mulQuat(pose[rot], delta, settled)
+                mj.mju_mulQuat(pose[rot], yaw, pose[rot].copy())
+                d.qpos[:] = pose
+                mj.mj_fwdPosition(self.m, d)
+                depth = max((-c.dist for c in d.contact if 0 in self.m.geom_bodyid[c.geom]), default=0.)
+                if depth <= .004:
+                    break
+                delta[0] += 1.
+                delta /= np.linalg.norm(delta)
+            pose[rq+2] += max(0., depth) + .0001
+        self.q[rows] = q
+        self.v[rows] = 0.
+        self.crouch_hip_start[rows] = q[:, self.hq[:4]]
+        self.crouch_z_start[rows] = q[:, rq+2] - self._support_terrain_height(q)
+        if p.crouch_hold_cmd_s > 0:
+            self.crouch_saved_cmd[rows] = self.cmd[rows]
+            self.cmd[rows] = 0.
+
+    def _crouch_progress(self):
+        u = np.clip(self.age * self.dt / max(.001, self.params.crouch_ramp_s), 0., 1.)
+        return np.where(self.is_crouch_ep, u * u * (3. - 2. * u), 1.)
 
     def _solve_equilibrium_ff(self, gas_spring_force: float) -> np.ndarray:
         """Compute L/R-symmetrized minimum-norm static standing hip feedforward torques."""
@@ -362,12 +548,25 @@ class FullVehicleBalanceBatch:
 
     @staticmethod
     def _validate_params(p: FullVehicleDynamics, num_envs: int, threads: int) -> None:
+        if not 0 <= p.crouch_start_prob <= 1:
+            raise ValueError("Invalid crouch probability")
+        if p.crouch_start_prob and not (0 <= p.crouch_fold_min <= p.crouch_fold_max < math.inf
+                and all(0 <= v < math.inf for v in (p.crouch_pitch_rand, p.crouch_roll_rand,
+                                                    p.crouch_ramp_s, p.crouch_grace_s, p.crouch_hold_cmd_s))):
+            raise ValueError("Invalid crouch folds, angles or timing")
         if num_envs <= 0 or threads <= 0:
             raise ValueError("num_envs and threads must be positive")
         if p.hip_limit > 32.0 + 1e-6 or p.hip_speed_limit > 220.0 * 2 * math.pi / 60.0 + 1e-6:
             raise ValueError("Hip caps exceed Xiaomi Tiedan physical maxima (32 N m, 220 rpm)")
         if not p.hip_diff_min < 0 < p.hip_diff_max:
             raise ValueError("Invalid hip differential guard interval")
+        if not 0 < p.zero_yaw_threshold < p.turn_yaw_threshold:
+            raise ValueError("Expected 0 < zero_yaw_threshold < turn_yaw_threshold")
+        if not 0 <= p.wheel_friction_imbalance <= 1:
+            raise ValueError("Invalid wheel friction imbalance")
+        for lo, hi in ((p.sliding_friction_min, p.sliding_friction_max), *p.wheel_dof_ranges()):
+            if not 0 <= lo <= hi < math.inf:
+                raise ValueError("Invalid friction or wheel DOF range")
 
     def _configure_gas_springs(self, force_n: float) -> None:
         f_nom = max(0.0, float(force_n))
@@ -387,6 +586,12 @@ class FullVehicleBalanceBatch:
         self.grid_res = float(res)
         n_pts = int(round(2.0 * half_extent / res)) + 1
         self.grid_n = n_pts
+        # A single horizontal world plane needs neither raycasts nor a disk LUT.
+        world = np.flatnonzero(self.m.geom_bodyid == 0)
+        if (len(world) == 1 and self.m.geom_type[world[0]] == mj.mjtGeom.mjGEOM_PLANE
+                and not self.m.geom_pos[world[0], 2] and not self.m.geom_quat[world[0], 1:].any()):
+            self.terrain_grid = np.zeros((n_pts, n_pts), dtype=np.float32)
+            return
         xml_sha = hashlib.sha256(self.scene.read_bytes()).hexdigest()[:12]
         cache_path = self.scene.with_name(f"{self.scene.stem}_static_lut_{n_pts}_{xml_sha}.npy")
         if cache_path.is_file():
@@ -580,10 +785,46 @@ class FullVehicleBalanceBatch:
         self.gimbal_target[ids, 1] = self.rng.uniform(-0.26 * (pitch_span / 0.32), pitch_span, size=n)
         self.next_retarget[ids] = self.age[ids] + self.rng.integers(max(10, self.retarget_steps // 2), self.retarget_steps + 1, size=n)
 
+    def _reset_wheel_dynamics(self, ids: np.ndarray) -> None:
+        s, p = self.dr_scale, self.params
+        if s == 0.0:
+            for i in ids:
+                self._models[i] = self.m
+            return
+
+        n = len(ids)
+        lo, hi = p.sliding_friction_min, p.sliding_friction_max
+        base = self.rng.uniform(lo, hi, n)
+        # Equal and opposite offsets keep the axle mean at the ground value.
+        span = np.minimum(base * p.wheel_friction_imbalance, np.minimum(base - lo, hi - base))
+        offset = self.rng.uniform(-span, span)
+        targets = np.broadcast_to(base[:, None], (n, len(self._friction_geoms))).copy()
+        start = len(self._ground_geoms)
+        for sign, geoms in zip((1, -1), self._wheel_geoms):
+            targets[:, start:start + len(geoms)] += sign * offset[:, None]
+            start += len(geoms)
+        friction = (1 - s) * self._nom_friction + s * targets
+        ranges = np.array(p.wheel_dof_ranges())
+        factors = self.rng.uniform(ranges[:, :1], ranges[:, 1:], (n, 3, 2))
+        dofs = self._nom_wheel_dof * (1 + s * (factors - 1))
+        wheel = self.hv[4:]
+        for row, i in enumerate(ids):
+            m = self._models[i]
+            if m is self.m:
+                m = self._models[i] = copy(self.m)
+                # At equal priority MuJoCo takes max(floor, tire), masking the
+                # lower-friction side. Use the tire coefficient at each contact.
+                for geoms in self._wheel_geoms:
+                    m.geom_priority[geoms] = self.m.geom_priority.max() + 1
+            m.geom_friction[self._friction_geoms, 0] = friction[row]
+            m.dof_damping[wheel], m.dof_frictionloss[wheel], m.dof_armature[wheel] = dofs[row]
+            mj.mj_setConst(m, self.d[0])  # refresh derived inertia after armature changes
+
     def reset(self, ids: np.ndarray) -> None:
         n = len(ids)
         if not n:
             return
+        self._reset_wheel_dynamics(ids)
         self.state[ids] = self.initial
         self.age[ids] = 0
         self.ret[ids] = 0.0
@@ -695,6 +936,9 @@ class FullVehicleBalanceBatch:
         self._update_corridor_steering(ids)
         self._sample_gimbal_targets(ids)
 
+        if self.params.crouch_start_prob > 0:
+            self._reset_crouch(ids, q_yaw, spawn_xy, footprint_z)
+
         raw_frame = self._compute_raw_frame(ids)
         self.obs_hist[ids] = raw_frame[:, None, :]
         self.act_hist[ids] = 0.0
@@ -748,7 +992,11 @@ class FullVehicleBalanceBatch:
     def _chassis_motor_torques(self, a: np.ndarray) -> np.ndarray:
         q, v = self.q, self.v
         p = self.params
-        target = self.nom_hips + self.hip_zero_off + p.hip_span * a[:, :4]
+        q_ref = self.nom_hips
+        if p.crouch_start_prob > 0:
+            s = self._crouch_progress()[:, None]
+            q_ref = (1. - s) * self.crouch_hip_start + s * self.nom_hips
+        target = q_ref + self.hip_zero_off + p.hip_span * a[:, :4]
         pair_mid = 0.5 * (target[:, 0::2] + target[:, 1::2])
         pair_diff = np.clip(target[:, 0::2] - target[:, 1::2], p.hip_diff_min, p.hip_diff_max)
         target = np.stack((pair_mid + 0.5 * pair_diff, pair_mid - 0.5 * pair_diff), axis=2).reshape(-1, 4)
@@ -758,15 +1006,37 @@ class FullVehicleBalanceBatch:
         if p.gas_spring_force <= 0.0:
             ff_scale = np.clip(1.0 - 2.4 * self.cmd[:, 2], 0.70, 1.30)[:, None]
             hip_ff = self.chassis_ff[:4] * ff_scale
+            if p.crouch_start_prob > 0:
+                hip_ff *= .35 + .65 * s
         else:
             hip_ff = self.chassis_ff[:4]
+        if p.crouch_start_prob > 0:
+            # Reflected inertia falls with the leg folded. At 50 Hz the full
+            # standing derivative gain excites alternating torque saturation.
+            hip_kd *= .24 + .76 * s**3
         hip_tau = hip_ff + hip_kp * (target - q[:, self.hq[:4]]) - hip_kd * v[:, self.hv[:4]]
         hip_motor_w = np.abs(v[:, self.hv[:4]]) / self.hip_ratio
         hip_cap = p.hip_limit * self.hip_ratio * p.hip_efficiency * self.motor_scale[:, :4] * np.clip(1.0 - hip_motor_w / p.hip_speed_limit, 0.0, 1.0)
+        if p.crouch_start_prob > 0:
+            # A large residual from the walking policy could otherwise undo
+            # the smooth reference on the very first frame. Limit the lift
+            # to 5 -> 19 Nm, returning to the speed-dependent cap at stand.
+            time_frac = self.age[:, None] * self.dt / max(.001, p.crouch_ramp_s)
+            lift_cap = 5. + 14. * np.minimum(time_frac / .18, 1.)
+            release = np.maximum(10. * s - 9., 0.)
+            hip_cap -= (1. - release) * np.maximum(hip_cap - lift_cap, 0.)
         self._last_hip_cap = np.maximum(hip_cap, 1e-3)
         hip_tau = np.clip(hip_tau, -hip_cap, hip_cap)
 
         wheel_cmd = p.wheel_output_limit * self.motor_scale[:, 4:] * a[:, 4:]
+        if p.crouch_start_prob > 0:
+            # Balance the inverted pendulum as the support point moves. Use
+            # only IMU and encoders, fading out over the final 200 ms of grace.
+            fade = self.is_crouch_ep * np.clip((p.crouch_grace_s - self.age * self.dt) / .2, 0., 1.)
+            pitch_sin = -up_in_body(q[:, self.rootq+3:self.rootq+7])[:, 0]
+            pitch_err = pitch_sin - .06 * (1. - s[:, 0])
+            assist = 18. * pitch_err + .55 * v[:, self.rootv+4] + .06 * v[:, self.hv[4:]].mean(1)
+            wheel_cmd += (fade * assist)[:, None] * self.motor_scale[:, 4:]
         wheel_cap = np.minimum(p.wheel_output_limit, p.wheel_rotor_limit * p.wheel_ratio * p.wheel_efficiency) * np.clip(
             1.0 - np.abs(v[:, self.hv[4:]]) / p.wheel_no_load_speed, 0.0, 1.0
         )
@@ -787,6 +1057,39 @@ class FullVehicleBalanceBatch:
         pit_tau = self.gimbal_ff[1] + p.pitch_kp * pit_err - p.pitch_kd * v[:, self.gv[1]]
         pit_tau = np.clip(pit_tau, -p.pitch_limit, p.pitch_limit)
         return np.stack((yaw_tau, pit_tau), axis=1)
+
+    def _wheel_stagger(self, ids: np.ndarray) -> np.ndarray:
+        # Rollout reuses data per thread, so recompute final kinematics for
+        # each selected state. The first rotation column is chassis +X in world.
+        d = self.d[0]
+        left, right = self._wheel_bodies
+        dx = np.empty(len(ids))
+        q = self.q
+        for row, i in enumerate(ids):
+            d.qpos[:] = q[i]
+            mj.mj_kinematics(self.m, d)
+            dx[row] = (d.xpos[left] - d.xpos[right]) @ d.xmat[self.base_body, ::3]
+        return dx
+
+    def _straight_penalty(self, climbing, cambered, wz, wheel_tau):
+        p = self.params
+        turn = np.abs(self.cmd[:, 1])
+        straight = turn < p.zero_yaw_threshold
+        relaxed = climbing | cambered | (self.zone_idx == 2)
+        flat = (self.zone_idx == 0) & ~relaxed
+        # Smoothstep from full alignment at the straight threshold to zero
+        # at the turn threshold, preserving the weak complex-terrain term.
+        t = np.clip((p.turn_yaw_threshold - turn) / (p.turn_yaw_threshold - p.zero_yaw_threshold), 0, 1)
+        align = flat * t**2 * (3 - 2 * t)
+        asym_w = np.where(self.zone_idx == 0, p.hip_asym_flat_weight * align,
+                          np.where(relaxed, 0.0, p.hip_asym_complex_weight))
+        hip_asym = ((self.q[:, self.hq[:2]] - self.q[:, self.hq[2:4]]) ** 2).mean(1)
+        penalty = asym_w * hip_asym
+        ids = np.flatnonzero(align)
+        penalty[ids] += p.wheel_x_asym_weight * align[ids] * self._wheel_stagger(ids)**2
+        penalty += p.zero_yaw_weight * straight * wz**2
+        penalty += p.wheel_couple_weight * (flat & straight) * (wheel_tau[:, 0] - wheel_tau[:, 1])**2
+        return penalty
 
     def step(self, action: np.ndarray):
         a_raw = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
@@ -850,7 +1153,7 @@ class FullVehicleBalanceBatch:
             self.next_push[push] = self.age[push] + self.rng.integers(max(5, self.push_interval_steps // 2), self.push_interval_steps + 1, size=int(push.sum()))
 
         old_time = self.state[:, 0].copy()
-        states, _ = self.pool.rollout(self.m, self.d, self.state, self.controls, control_spec=self.control_spec)
+        states, _ = self.pool.rollout(self._models, self.d, self.state, self.controls, control_spec=self.control_spec)
         self.state = np.ascontiguousarray(states[:, -1])
 
         actual_diff = states[:, :, 1 + self.hq[:4:2]] - states[:, :, 1 + self.hq[1:4:2]]
@@ -867,11 +1170,19 @@ class FullVehicleBalanceBatch:
 
         self.age += 1
         self._update_corridor_steering()
+        p = self.params
+        if p.crouch_start_prob > 0:
+            held = self.is_crouch_ep & (self.age * self.dt < p.crouch_hold_cmd_s)
+            release = self.is_crouch_ep & ~held & ((self.age - 1) * self.dt < p.crouch_hold_cmd_s)
+            self.cmd[held] = 0.
+            self.cmd[release] = self.crouch_saved_cmd[release]
+            self.crouch_saved_cmd[release] = 0.
         rq, rv = self.rootq, self.rootv
         quat = self.q[:, rq + 3 : rq + 7]
         upright = np.clip((up_in_body(quat) * self.up0).sum(1), -1.0, 1.0)
         lin_vel_b = world_to_body(quat, self.v[:, rv : rv + 3])
-        ang_vel_b = world_to_body(quat, self.v[:, rv + 3 : rv + 6])
+        # MuJoCo free-joint angular velocity is already in the body frame.
+        ang_vel_b = self.v[:, rv + 3 : rv + 6]
 
         z = self.q[:, rq + 2]
         z_terr, zl, zr = self._support_terrain_heights(self.q)
@@ -901,9 +1212,13 @@ class FullVehicleBalanceBatch:
 
         vx_err2 = (vx_eff - self.cmd[:, 0]) ** 2
         vy_err2 = lin_vel_b[:, 1] ** 2
-        wz_err2 = (ang_vel_b[:, 2] - self.cmd[:, 1]) ** 2
+        wz = ang_vel_b[:, 2]
+        wz_err2 = (wz - self.cmd[:, 1]) ** 2
         z_terr_ref = np.where(is_step_or_mix, np.maximum(z_terr, 0.5 * (z_terr + z_ahead)), z_terr)
         z_target_rew = self.z0 + self.cmd[:, 2] + z_terr_ref
+        if p.crouch_start_prob > 0:
+            s = self._crouch_progress()
+            z_target_rew = (1. - s) * (self.crouch_z_start + z_terr_ref) + s * z_target_rew
         h_tol = np.where(is_step_or_mix, 0.024, np.where(self.zone_idx == 1, 0.016, 0.0))
         h_err2 = np.maximum(0.0, np.abs(z - z_target_rew) - h_tol) ** 2
 
@@ -921,11 +1236,10 @@ class FullVehicleBalanceBatch:
         stand_gate = np.where(self.stall_steps >= 25, 0.25, 1.0)
 
         rp_rate2 = (ang_vel_b[:, :2] ** 2).sum(1)
-        hip_asym = ((self.q[:, self.hq[:2]] - self.q[:, self.hq[2:4]]) ** 2).mean(1)
         h_stiff = np.where(self.zone_idx == 2, 14.0, np.where(is_complex, 22.0, 75.0))
         rp_w = np.where(climbing, 0.010, np.where(is_step_or_mix, 0.018, 0.035))
         cambered = np.abs(zl - zr) > 0.015
-        asym_w = np.where(climbing | (self.zone_idx == 2) | cambered, 0.0, np.where(is_complex, 0.003, 0.020))
+        straight_pen = self._straight_penalty(climbing, cambered, wz, c_ctrl[:, 4:] * self.chassis_gain[4:])
         vz_normal = lin_vel_b[:, 2] - lin_vel_b[:, 0] * slope_grad_x
         vz_w = np.where(climbing, 0.002, np.where(is_step_or_mix, 0.006, 0.020))
 
@@ -967,7 +1281,7 @@ class FullVehicleBalanceBatch:
         jerk_pen = 0.010 * (jerk[:, :4] ** 2).mean(1) + 0.002 * (jerk[:, 4:] ** 2).mean(1)
 
         vy_r = 0.10 * np.exp(-4.0 * vy_err2)
-        wz_r = 0.22 * np.exp(-1.5 * wz_err2)
+        wz_r = 0.22 * np.exp(-self.params.yaw_tracking_sharpness * wz_err2)
         up_r = 0.32 * np.exp(-10.0 * (1.0 - upright))
         h_r = 0.18 * np.exp(-h_stiff * h_err2)
         rew = (
@@ -978,7 +1292,7 @@ class FullVehicleBalanceBatch:
             + climb_lift_bonus
             - rp_w * rp_rate2
             - vz_w * (vz_normal ** 2)
-            - asym_w * hip_asym
+            - straight_pen
             - wheel_slip_pen
             - kickback_pen
             - stall_pen
@@ -993,11 +1307,14 @@ class FullVehicleBalanceBatch:
 
         stall_fail = self.stall_steps >= 150
         evolved = np.isclose(self.state[:, 0] - old_time, self.dt, atol=1e-7, rtol=1e-6)
+        low = z_rel < .50 * self.z0
+        if p.crouch_start_prob > 0:
+            low &= ~(self.is_crouch_ep & (self.age * self.dt < p.crouch_grace_s))
         fail = (
             crossed_guard
             | stall_fail
             | (upright < math.cos(0.75))
-            | (z_rel < 0.50 * self.z0)
+            | low
             | (z_rel > 1.85 * self.z0 + 0.18)
             | ~evolved
             | ~np.isfinite(self.state).all(1)
@@ -1031,7 +1348,7 @@ class FullVehicleBalanceBatch:
             "timeout": trunc[done].copy(),
             "zone_id": self.zone_idx[done].copy(),
             "vx_err": np.abs(lin_vel_b[:, 0] - self.cmd[:, 0]).copy(),
-            "wz_err": np.abs(ang_vel_b[:, 2] - self.cmd[:, 1]).copy(),
+            "wz_err": np.abs(wz - self.cmd[:, 1]).copy(),
             "h_err": np.abs(z - z_target_raw).copy(),
             "motor_torque": (c_ctrl * self.chassis_gain).copy(),
             "gimbal_torque": (g_ctrl * self.gimbal_gain).copy(),
@@ -1041,6 +1358,13 @@ class FullVehicleBalanceBatch:
             "stall_stop": stall_fail.copy(),
             "solver_error": (~evolved | ~np.isfinite(self.state).all(1)).copy(),
         }
+
+        if p.crouch_start_prob > 0:
+            standing = (np.abs(z_rel - self.z0) <= .2 * self.z0) & (upright > math.cos(.35))
+            info.update(crouch_ep_mask=self.is_crouch_ep.copy(),
+                        crouch_done=self.is_crouch_ep & done,
+                        crouch_success=self.is_crouch_ep & trunc & standing,
+                        crouch_height=z_rel.copy())
 
         terminal_obs = self.observe()
         terminal_priv = self.observe_privileged()

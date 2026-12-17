@@ -31,9 +31,13 @@ from full_vehicle_env import (
 
 
 def arguments() -> argparse.Namespace:
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--model", type=Path, required=True, help="Path to balance_full_multiscene.xml")
-    cli.add_argument("--out", type=Path, required=True, help="Output run directory")
+    base = argparse.ArgumentParser(add_help=False)
+    base.add_argument("--config", type=Path, help="JSON CLI defaults, paths relative to working directory")
+    config = base.parse_known_args()[0].config
+    defaults = json.loads(config.read_text(encoding="utf-8")) if config else {}
+    cli = argparse.ArgumentParser(description=__doc__, parents=[base])
+    cli.add_argument("--model", type=Path, required="model" not in defaults, help="Path to balance_full_multiscene.xml")
+    cli.add_argument("--out", type=Path, required="out" not in defaults, help="Output run directory")
     cli.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     cli.add_argument("--num-envs", type=int, default=512)
     cli.add_argument("--threads", type=int, default=min(16, os.cpu_count() or 1))
@@ -61,6 +65,7 @@ def arguments() -> argparse.Namespace:
     cli.add_argument("--hip-init-std", type=float, default=0.22)
     cli.add_argument("--wheel-init-std", type=float, default=0.42)
     cli.add_argument("--eval-episodes", type=int, default=40)
+    cli.add_argument("--eval-crouch-episodes", type=int, default=0)
     cli.add_argument("--eval-every", type=int, default=15)
     cli.add_argument("--curriculum-advance-frac", type=float, default=0.78)
     cli.add_argument("--resume", type=Path)
@@ -76,6 +81,10 @@ def arguments() -> argparse.Namespace:
 
     for name, value in asdict(FullVehicleDynamics()).items():
         cli.add_argument("--" + name.replace("_", "-"), type=type(value), default=value)
+    unknown = defaults.keys() - {action.dest for action in cli._actions}
+    if unknown:
+        cli.error(f"Unknown config options: {sorted(unknown)}")
+    cli.set_defaults(**defaults)
     return cli.parse_args()
 
 
@@ -432,7 +441,39 @@ def evaluate(
     args: argparse.Namespace,
     obs_rms: RunningMeanStd | None = None,
 ) -> dict:
-    eval_p = FullVehicleDynamics(**{**asdict(params), "curriculum": 0, "delay_jitter": 0})
+    # Keep walking scores and checkpoint selection comparable across runs.
+    eval_p = FullVehicleDynamics(**{**asdict(params), "curriculum": 0, "delay_jitter": 0,
+                                   "crouch_start_prob": 0.})
+    def policy(obs):
+        obs_t = torch.as_tensor(obs, device=device, dtype=torch.float32)
+        if obs_rms is not None:
+            obs_t = obs_rms.normalize(obs_t)
+        return net.act_deterministic(obs_t).cpu().numpy()
+
+    crouch_stats = {}
+    if args.eval_crouch_episodes > 0:
+        crouch_p = FullVehicleDynamics(**{**asdict(eval_p), "scenes": "flat", "crouch_start_prob": 1.})
+        count = args.eval_crouch_episodes
+        env = FullVehicleBalanceBatch(model_path, count, min(args.threads, count),
+                                      seed=args.seed + 1013, tuning=crouch_p)
+        try:
+            # Count each initial slot once so fast failures cannot crowd out timeouts.
+            pending = np.ones(count, dtype=bool)
+            successes = np.zeros(count, dtype=bool)
+            heights = np.zeros(count)
+            obs = env.observe()
+            while pending.any():
+                obs, _, _, _, _, _, _, info = env.step(policy(obs))
+                finished = pending & info["crouch_done"]
+                successes[finished] = info["crouch_success"][finished]
+                heights[finished] = info["crouch_height"][finished]
+                pending[finished] = False
+            crouch_stats = {"eval_crouch_success_rate": float(successes.mean()),
+                            "eval_crouch_end_h_mean": float(heights.mean())}
+        finally:
+            env.close()
+    if args.eval_only and args.eval_episodes == 0 and crouch_stats:
+        return crouch_stats
     n_envs = min(args.eval_episodes, max(10, args.threads))
     env = FullVehicleBalanceBatch(model_path, n_envs, min(args.threads, n_envs), seed=args.seed + 1009, tuning=eval_p)
     try:
@@ -440,11 +481,7 @@ def evaluate(
         episodes = []
         vx_errs, wz_errs, h_errs = [], [], []
         while len(episodes) < args.eval_episodes:
-            obs_t = torch.as_tensor(obs, device=device, dtype=torch.float32)
-            if obs_rms is not None:
-                obs_t = obs_rms.normalize(obs_t)
-            act = net.act_deterministic(obs_t).cpu().numpy()
-            obs, _, _, _, _, _, _, info = env.step(act)
+            obs, _, _, _, _, _, _, info = env.step(policy(obs))
             vx_errs.append(float(info["vx_err"].mean()))
             wz_errs.append(float(info["wz_err"].mean()))
             h_errs.append(float(info["h_err"].mean()))
@@ -457,6 +494,7 @@ def evaluate(
             if z_s:
                 per_zone[zname] = {"episodes": len(z_s), "success_rate": float(np.mean(z_s))}
         return {
+            **crouch_stats,
             "episodes": len(episodes),
             "duration_mean": float(np.mean(durs)),
             "full_episode_fraction": float(np.mean(succs)),
@@ -584,13 +622,13 @@ def main() -> None:
         wrap = ActorExportWrapper(copy.deepcopy(net).cpu(), obs_rms).eval()
         export_onnx_safe(wrap, env.obs_dim, args.export_onnx)
         print(f"Exported full-vehicle ONNX actor to {args.export_onnx}", flush=True)
-        if args.eval_only:
+        if args.eval_only and not args.eval_crouch_episodes:
             env.close()
             return
 
     config = {
-        "env_version": "v3_1_springless",
-        "patch": "v4_20guide_wheels_6dof",
+        "env_version": getattr(env, "environment_version", "v3_1_springless"),
+        "patch": getattr(env, "environment_version", "v4_20guide_wheels_6dof"),
         "model": str(args.model),
         "scene_sha256": hashlib.sha256(args.model.read_bytes()).hexdigest()[:16],
         "total_mass_kg": round(env.mass, 6),
@@ -1012,6 +1050,7 @@ def main() -> None:
             if iteration == 1 or iteration == start_iter + 1 or iteration % args.eval_every == 0 or step >= args.steps:
                 ev = evaluate(args.model, params, net, device, args, obs_rms)
                 stats["evaluation"] = ev
+                stats.update({k: v for k, v in ev.items() if k.startswith("eval_crouch_")})
                 pz = ev.get("per_zone", {})
                 s_sl = float(pz.get("slopes", {}).get("success_rate", ev["full_episode_fraction"]))
                 s_st = float(pz.get("steps", {}).get("success_rate", ev["full_episode_fraction"]))
