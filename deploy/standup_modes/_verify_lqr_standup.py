@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 from collections import deque
 
@@ -111,6 +112,9 @@ def run(
                 tau = actions.popleft()
             if hand is None and out.ready_for_rl_walk and i % 10 == 0:
                 assert stack.shape == (145,) and np.isfinite(stack).all()
+                np.testing.assert_allclose(
+                    stack[-29:][9:13], sample[2] - ctrl.ACTOR_NOM, atol=1e-7
+                )
                 assert out.elapsed_s >= c.ramp_s + 0.30 - 1e-9
                 # The live walk endpoint is unknown. Even an opposite
                 # endpoint must have zero weight at the instant of switch.
@@ -130,7 +134,9 @@ def run(
         # Physical motor speed derating also applies between updates.
         d.ctrl[:6] = ctrl.limits(tau, d.qvel[v[:4]], d.qvel[v[4:6]])
         if i % 10 == 0:
-            history.record_applied(d.ctrl[:6], sample[2], sample[3])
+            # Invert the applied command with its local encoder sample.
+            # The policy observation can be one or more packets older.
+            history.record_applied(d.ctrl[:6], inp[2], inp[3])
         peak_applied = np.maximum(peak_applied, abs(d.ctrl[:6]))
         mj.mj_step(m, d)
         max_speed = np.maximum(max_speed, abs(d.qvel[v[:6]]))
@@ -185,6 +191,37 @@ def run(
     )
 
 
+def check_actor_contract():
+    """Cross-check the actual training reference and a synthetic held action."""
+    sys.path.insert(0, str(ROOT / "balance_full_vehicle_description/training"))
+    try:
+        from full_vehicle_env import springless_equilibrium
+    finally:
+        sys.path.pop(0)
+    ref, ff, _ = springless_equilibrium(m)
+    np.testing.assert_allclose(ctrl.ACTOR_NOM, ref.qpos[q[:4]], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(ctrl.FF, ff, rtol=0, atol=5e-5)
+    hist = ctrl.WalkHistory()
+    action = np.array([0.02, -0.06, 0.07, -0.03, 0.2, -0.1])
+    hips = ctrl.ACTOR_NOM.copy()
+    rates = np.zeros(4)
+    wheels = np.zeros(2)
+    tau = ctrl.actor_torque(action, hips, rates, wheels)
+    np.testing.assert_allclose(tau, np.r_[ctrl.FF + 28 * action[:4], 4.2 * action[4:]])
+    # Action transport can hold one target while the local encoders change.
+    live = ctrl.actor_torque(action, hips + 0.01, rates + 0.1, wheels)
+    np.testing.assert_allclose(live[:4] - tau[:4], -1.06)
+    hist.record_applied(live, hips + 0.01, rates + 0.1)
+    np.testing.assert_allclose(hist.last, action)
+    for i in range(5):
+        obs = hist.push([0, 0, 1], [0, 0, 0], hips + i * 0.01, rates, wheels, (0, 0, 0))
+    frames = obs.reshape(5, 29)
+    np.testing.assert_allclose(
+        frames[:, 9:13], np.repeat(np.arange(5)[:, None] * 0.01, 4, axis=1)
+    )
+    np.testing.assert_allclose(frames[:, 23:], np.tile(action, (5, 1)))
+
+
 def calibrate():
     config = json.loads(
         Path(__file__)
@@ -196,6 +233,8 @@ def calibrate():
         np.testing.assert_array_equal(config["lqr"][key], constants)
     np.testing.assert_array_equal(config["chassis_ff"], ctrl.FF)
     np.testing.assert_array_equal(config["nom_hips"], ctrl.NOM)
+    np.testing.assert_array_equal(config["actor_nom_hips"], ctrl.ACTOR_NOM)
+    check_actor_contract()
     assert m.opt.timestep == 0.002
     assert tuple(m.actuator(i).name for i in range(m.nu)) == ctrl.NAMES
     assert tuple(m.joint(j).name for j in m.actuator_trnid[:, 0]) == ctrl.NAMES
@@ -257,6 +296,7 @@ def calibrate():
         mass_kg=m.body_mass.sum(),
         Ip_kg_m2=inertia,
         stand_key_z_m=m.key_qpos[0, 2],
+        actor_nom_hips=ctrl.ACTOR_NOM.tolist(),
         max_abs_fk_error_by_row=error.tolist(),
         samples=samples,
         K_ascending=ctrl.K.tolist(),
@@ -324,7 +364,7 @@ if __name__ == "__main__":
         seconds=6,
         noise_std=dict(gyro=0.05, up=0.02, joint=0.02, velocity=0.15),
         delay_definition="seconds per direction, independent FIFO observation and torque queues",
-        handoff_test="Readiness, stack and first blend endpoint only. LQR continues for six seconds. No actor inference.",
+        handoff_test="Readiness, actor reference and stack, synthetic held action with live PD, and first blend endpoint. LQR continues for six seconds. Passive auxiliary axes. No actor inference.",
         calibration=cal,
         results=results,
     )
@@ -332,4 +372,4 @@ if __name__ == "__main__":
         json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
     print(json.dumps(summary, indent=2))
-    assert len(results) >= 12 and all(r["passed"] for r in results)
+    assert len(results) >= 44 and all(r["passed"] for r in results)

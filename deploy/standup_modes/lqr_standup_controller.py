@@ -14,7 +14,12 @@ NAMES = (
     "gimbal_yaw",
     "gimbal_pitch",
 )
+# XML stand key for the LQR reference, FK calibration and readiness gate.
 NOM = np.array([0.425, -0.225, 0.425, -0.225])
+# Training replaces the key with springless_equilibrium for the actor.
+ACTOR_NOM = np.array(
+    [0.4099213654084976, -0.24506667006953584, 0.4099375725125332, -0.24396352376926714]
+)
 FF = np.array([8.2129, -9.0951, 8.3367, -9.2452])
 FOLD = np.array([-1.0, 1.0, -1.0, 1.0])
 SIDE = np.array([1.0, 1.0, -1.0, -1.0])
@@ -86,11 +91,40 @@ K = np.array(
 )
 
 
-def limits(tau, dq, dw):
+def limits(tau, dq, dw, *, hip_soft_limit=23.8):
     cap = np.empty(6)
-    cap[:4] = np.minimum(23.8, 26 * 0.96 * np.maximum(0, 1 - np.abs(dq) / 23.0383))
+    cap[:4] = np.minimum(
+        hip_soft_limit, 26 * 0.96 * np.maximum(0, 1 - np.abs(dq) / 23.0383)
+    )
     cap[4:] = WHEEL_CAP * np.maximum(0, 1 - np.abs(dw) / 61.35)
     return np.clip(tau, -cap, cap)
+
+
+def actor_torque(action, q, dq, dw, dh=0.0):
+    """v5 local PD endpoint. Hold the received action across live encoder ticks."""
+    action, q, dq, dw = (np.asarray(x, dtype=float) for x in (action, q, dq, dw))
+    if (action.shape, q.shape, dq.shape, dw.shape) != ((6,), (4,), (4,), (2,)):
+        raise ValueError("Invalid actor command or encoder dimensions")
+    if not np.isfinite(np.r_[action, q, dq, dw, dh]).all():
+        raise ValueError("Invalid actor command or encoders")
+    action = np.clip(action, -1, 1)
+    target = ACTOR_NOM + 0.35 * action[:4]
+    mid = (target[::2] + target[1::2]) / 2
+    half = np.clip(target[::2] - target[1::2], -1.20, 1.10) / 2
+    target[::2], target[1::2] = mid + half, mid - half
+    bias = FF * np.clip(1 - 2.4 * dh, 0.70, 1.30)
+    hip = bias + 80 * (target - q) - 2.6 * dq
+    return limits(np.r_[hip, 4.2 * action[4:]], dq, dw, hip_soft_limit=26.0)
+
+
+def gimbal_hold_pd(q_yaw, q_pitch, dq_yaw, dq_pitch, wz=0.0):
+    """Chassis-frame upper-body yaw/pitch hold matching v5/v6 training."""
+    vals = np.asarray((q_yaw, q_pitch, dq_yaw, dq_pitch, wz), dtype=float)
+    if not np.isfinite(vals).all():
+        raise ValueError("Invalid gimbal or yaw-rate state")
+    yaw_tau = np.clip(-8.0 * vals[0] - 0.52 * (vals[2] + 0.7 * vals[4]), -6.65, 6.65)
+    pit_tau = np.clip(-9.0 * vals[1] - 0.46 * vals[3], -3.91, 3.91)
+    return np.array([yaw_tau, pit_tau], dtype=float)
 
 
 @dataclass
@@ -119,7 +153,7 @@ class LQRStandupController:
         self.ramp_s = ramp_s
         self.elapsed = self.x = self.stable = 0.0
 
-    def step(self, up_in_body, gyro_body, q_hip, dq_hip, dq_wheel, dt):
+    def step(self, up_in_body, gyro_body, q_hip, dq_hip, dq_wheel, dt, gimbal=None):
         if not 0 < dt <= 0.020001:
             raise ValueError("Invalid control period")
         ux, uy, uz = up_in_body
@@ -267,9 +301,14 @@ class LQRStandupController:
         else:
             self.stable = self.elapsed - self.since
         # First-order wheel stagger from the two leg displacement Jacobians.
+        if gimbal is not None:
+            q_yaw, q_pitch, dq_yaw, dq_pitch = gimbal
+            tau_gimbal = gimbal_hold_pd(q_yaw, q_pitch, dq_yaw, dq_pitch, wz=gz)
+        else:
+            tau_gimbal = np.zeros(2)
         result = Output(
             tau,
-            np.zeros(2),
+            tau_gimbal,
             ref,
             L0,
             pitch,
@@ -306,7 +345,7 @@ class WalkHistory:
             vx,
             0.5 * wz,
             10 * dh,
-            q - NOM,
+            np.asarray(q) - ACTOR_NOM,
             np.asarray(dq) * 0.12,
             np.asarray(dw) * 0.05,
             sin(yaw),
@@ -322,7 +361,9 @@ class WalkHistory:
 
     def record_applied(self, tau, q, dq):
         # Invert v5 at zero command to express stand torque as a prior action.
-        residual = (np.asarray(tau[:4]) - FF + 2.6 * np.asarray(dq)) / 80 + (q - NOM)
+        residual = (np.asarray(tau[:4]) - FF + 2.6 * np.asarray(dq)) / 80 + (
+            np.asarray(q) - ACTOR_NOM
+        )
         self.last = np.clip(np.r_[residual / 0.35, np.asarray(tau[4:6]) / 4.2], -1, 1)
 
 

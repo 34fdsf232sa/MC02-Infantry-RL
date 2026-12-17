@@ -154,10 +154,19 @@ class RecoveryDynamics(FullVehicleDynamics):
     stage_evals: int = 2
     stage_min_fallen_success: int = 2
     stand_blend_alpha: float = 0.0
+    pose_reset_probs: str = ''
+    pose5_stage_gate: int = 0
+    tilt_ladder_deg: str = ''
+    ladder_init_rung: int = 0
+    ladder_rehearsal: str = ''
+    ladder_frozen: int = 0
+    guard_forensics: int = 0
+    eval_tilt_deg: float = 0.0
+    eval_legacy_bin: int = -1
 
 
 class RecoveryBatch:
-    environment_version = 'v6.2_360_head'
+    environment_version = 'v6.3_360_head'
 
     def __init__(self, xml_path, num_envs, threads, seed=0, tuning=None):
         self.params = p = tuning or RecoveryDynamics()
@@ -219,10 +228,16 @@ class RecoveryBatch:
         self.key = m.key('stand').id
         self.spring_act = np.flatnonzero(m.actuator_trntype == mj.mjtTrn.mjTRN_TENDON)
         force = p.gas_spring_force
-        if force not in (0., 250.) or (force and len(self.spring_act) != 2):
+        self.force = force
+        if force not in (0., 50., 100., 150., 200., 250.) or (force and len(self.spring_act) != 2):
             raise ValueError('Expected matching spring actuators and force')
         for i in self.spring_act:
             lo, hi = m.actuator_ctrlrange[i]
+            # In-memory fixed tendon controls are selected once, before the first reset.
+            if lo == hi and lo in (0, 50, 100, 150, 200, 250):
+                m.actuator_ctrlrange[i] = force
+                m.key_ctrl[self.key, i] = force
+                continue
             if (m.actuator_ctrllimited[i] or (lo != 0.0 or hi != 0.0)) and not lo <= force <= hi:
                 raise ValueError('Spring actuator cannot supply requested force')
         self.floor = np.flatnonzero(m.geom_type == mj.mjtGeom.mjGEOM_PLANE).item()
@@ -282,13 +297,60 @@ class RecoveryBatch:
         self.head_contact = np.zeros(num_envs, bool)
         self.head_imu_accel = np.zeros((num_envs, 3))
         p = self.params
-        self.nb = 1 if p.recovery_eval else NB
+        self.seed = int(seed)
+        self.reset_probs = None
+        if p.pose_reset_probs:
+            w = np.array(list(map(float, p.pose_reset_probs.split(','))))
+            if w.shape != (6,) or (w < 0).any() or not np.isfinite(w.sum()) or w.sum() <= 0:
+                raise ValueError('Expected six finite nonnegative pose weights with positive sum')
+            self.reset_probs = w / w.sum()
+        if p.pose5_stage_gate and (self.reset_probs is None or self.reset_probs[5] != 0):
+            raise ValueError('Staging requires an initial zero weight on pose 5')
+        self.pose5_stage = self.pose5_streak = 0
+        self.panel_seeds = set()
+        self.panel_alpha = p.stand_blend_alpha
+        self.ladder = ()
+        if p.tilt_ladder_deg and not p.recovery_eval:
+            deg = tuple(dict.fromkeys(map(float, p.tilt_ladder_deg.split(','))))
+            if (len(deg) < 2 or deg[-1] != 90 or not all(0 < a < b for a,b in zip(deg, deg[1:]))
+                    or not 0 <= p.ladder_init_rung < len(deg)):
+                raise ValueError('Expected increasing positive tilt ladder ending at 90 and valid initial rung')
+            self.ladder = deg
+        self.nb = 1 if p.recovery_eval else len(self.ladder) or NB
+        self.width = self.nb if self.ladder else NB
+        self.pose_rung = np.zeros(6, int)
+        self.pose_rung[1:5] = p.ladder_init_rung
+        self.cleared = set(map(int, filter(None, p.ladder_rehearsal.split(','))))
+        if not self.cleared <= {1, 2, 3, 4}:
+            raise ValueError('Rehearsal directions must be poses 1..4')
+        for pid in self.cleared:
+            self.pose_rung[pid] = self.nb - 1
+        self.passed = [-1] * 6
+        self.qualifying = [0] * 6
+        self.blocked = [0] * 6
+        self.review = set()
+        self.bisected = set()
+        self.routes = [list(self.ladder) for _ in POSES]
+        self.pose_starts = np.zeros(6, int)
+        self.pose_completed = np.zeros(6, int)
+        self.pose_steps = np.zeros(6, int)
+        self.diagnostics = {}
+        self.diag = {key: np.zeros(self.n) for key in (
+            'initial_h', 'max_h', 'peak_up_z', 'lift_onset', 'first_capture', 'first_positive_g',
+            'first_wheel_contact', 'first_head_contact', 'support_loss', 'hold_interruptions',
+            'max_hold', 'start_g', 'entered_from_zero', 'strict_success')}
+        self.episode_deg = np.zeros(self.n)
+        self.adverse = False
+        self.ring = {}
+        self.ring_index = 0
+        self.reset_index = np.zeros(self.n, int)
+        self.contacts = np.zeros((self.n, 3), bool)
         self.bin_id = np.zeros(num_envs, int)
         self.still_steps = np.zeros(num_envs, int)
         self.phi = np.zeros(num_envs)
-        self.cell_ema = np.zeros((6, NB))
-        self.cell_n = np.zeros((6, NB), int)
-        self.cell_valid = np.zeros((6, NB), bool)
+        self.cell_ema = np.zeros((6, self.width))
+        self.cell_n = np.zeros((6, self.width), int)
+        self.cell_valid = np.zeros((6, self.width), bool)
         self.cell_valid[0, 0] = True
         self.cell_valid[1:, :self.nb] = True
         prior = np.array([float(x) for x in p.cur_pose_prior.split(',')])
@@ -334,6 +396,8 @@ class RecoveryBatch:
         error = np.stack((yaw_err, pitch_err), axis=-1)
         tau = self.gimbal_kp * error - self.gimbal_kd * v[..., self.gv]
         tau[..., 1] *= self.params.head_pitch_linkage
+        if self.params.guard_forensics:
+            self.requested_head = tau
         return np.clip(tau, [-6.65, -3.91], [6.65, 3.91])
 
     def _bin_angles(self, pid):
@@ -341,6 +405,13 @@ class RecoveryBatch:
         if pid == 0:
             return axis, (ang,)
         mags = INVERTED_ANGLES if pid == 5 else SIDE_ANGLES
+        if pid != 5:
+            if self.ladder:
+                mags = tuple(map(math.radians, self.ladder[:-1])) + (SIDE_ANGLES[-1],)
+            elif self.params.recovery_eval and self.params.eval_tilt_deg:
+                mags = (math.radians(self.params.eval_tilt_deg),)
+            elif self.params.recovery_eval and self.params.eval_legacy_bin >= 0:
+                mags = (SIDE_ANGLES[self.params.eval_legacy_bin],)
         sign = 1.0 if ang > 0 else -1.0
         angles = tuple(sign * m for m in mags)
         return axis, (angles[-1:] if self.params.recovery_eval else angles)
@@ -372,9 +443,14 @@ class RecoveryBatch:
             bins, bin_tilt = [], []
             for b in range(self.nb):
                 angle = angles[min(b, len(angles) - 1)]
-                full_bin = (b == len(angles) - 1) or pid == 0
+                if self.ladder and pid == 5:
+                    angle = INVERTED_ANGLES[-1]
+                full_bin = pid == 0 or angle == ORIENTATIONS[pid][1]
+                partial = 1 <= pid <= 4 and not full_bin and bool(self.ladder or self.params.eval_tilt_deg)
                 poses, tl = [], []
                 offsets = (-.08, .05, .16) if self.params.recovery_eval else (-.12, 0.0, .12)
+                if partial:
+                    offsets = (-.01, 0., .01)
                 for offset in offsets:
                     mj.mj_resetDataKeyframe(self.m, d, self.key)
                     d.qpos[3:7] = 0
@@ -383,18 +459,26 @@ class RecoveryBatch:
                     d.qpos[2] = 1.0
                     self._lift_above_ground(d, .002)
                     # Fallen starts are gravity-settled states, with no base teleport in an episode.
-                    if pid and full_bin:
-                        for sub in range(250):
+                    if pid and (full_bin or partial):
+                        # Intermediate tilts are unstable equilibria. Restrain orientation only
+                        # during initialization, letting gravity load the linkage and contacts.
+                        orientation = d.qpos[3:7].copy()
+                        for sub in range(250 if full_bin else 80):
+                            if partial:
+                                d.qpos[3:7] = orientation
+                                d.qvel[3:6] = 0
                             if sub % self.nsub == 0:
                                 d.ctrl[self.gimbal_act] = self._head_pd(d.qpos, d.qvel, np.zeros(2), 1.)
                             d.ctrl[self.chassis_act[:4]] = np.clip(60.0 * (self.nom_hips - d.qpos[self.hq[:4]]) - 2.6 * d.qvel[self.hv[:4]], -24.96, 24.96)
                             if len(self.spring_act):
                                 d.ctrl[self.spring_act] = +float(self.params.gas_spring_force)
                             mj.mj_step(self.m, d)
+                        if partial:
+                            d.qpos[3:7] = orientation
                     if self.gimbal_act.size:
                         d.qpos[self.gq] = 0
                         # Preserve floor support after neutralizing a settled head.
-                        self._lift_above_ground(d, 0.0 if pid and full_bin else .002)
+                        self._lift_above_ground(d, 0.0 if pid and (full_bin or partial) else .002)
                     d.time = 0
                     d.qvel[:] = 0
                     mj.mj_forward(self.m, d)
@@ -404,6 +488,10 @@ class RecoveryBatch:
                         continue  # partial-tilt start that does not settle cleanly: drop it
                     state = np.empty(self.state.shape[1])
                     mj.mj_getState(self.m, d, state, self.state_type)
+                    if not np.isfinite(state).all():
+                        raise ValueError('Invalid settled state')
+                    if (self.ladder or partial) and 1 <= pid <= 4 and d.qpos[3]*d.qpos[4 + axis]*angle <= 0:
+                        raise ValueError(f'Wrong tilt direction {pid=} {b=}')
                     poses.append(state)
                     upz = float(up_in_body(d.qpos[3:7][None])[0, 2])
                     tl.append(math.degrees(math.acos(max(-1.0, min(1.0, upz)))))
@@ -419,6 +507,112 @@ class RecoveryBatch:
         return np.asarray(banks), np.asarray(tilts)
 
 
+    def _insert_angle(self, pid, deg):
+        # Extend only this direction's route. Reindex live rows and counters by
+        # physical angle so that earlier episodes cannot qualify the new rung.
+        if deg not in self.ladder:
+            j = int(np.searchsorted(self.ladder, deg))
+            self.ladder = tuple(sorted((*self.ladder, deg)))
+            self.width = self.nb = len(self.ladder)
+            self.pose_rung[self.pose_rung >= j] += 1
+            self.bin_id[self.bin_id >= j] += 1
+            self.passed = [x + int(x >= j) for x in self.passed]
+            for key in ('cell_n', 'cell_ema', 'cell_valid'):
+                setattr(self, key, np.insert(getattr(self, key), j, 0, axis=1))
+            self.pose_bank, self.bank_tilt_deg = self._make_pose_bank()
+        if deg not in self.routes[pid]:
+            self.routes[pid].append(deg)
+            self.routes[pid].sort()
+        self.pose_rung[pid] = self.ladder.index(deg)
+        self.cell_valid[pid, self.pose_rung[pid]] = True
+
+    def advance_panel(self, ev):
+        seed = ev.get('panel_seed')
+        if seed is None or seed in self.panel_seeds or ev.get('episodes') != 60:
+            return
+        poses = ev.get('per_pose', {})
+        if (ev.get('mode') != 'mean' or not ev.get('full_difficulty') or
+                any(poses.get(k, {}).get('episodes') != 10 for k in POSES)):
+            return
+        if ev.get('alpha') != self.params.stand_blend_alpha:
+            return
+        self.panel_seeds.add(seed)
+        if self.panel_alpha != ev['alpha']:
+            self.panel_alpha = ev['alpha']
+            self.pose5_streak = self.pose5_stage = 0
+            self.qualifying = [0] * 6
+        if self.params.pose5_stage_gate:
+            if all(poses[k]['success_rate'] >= .8 for k in POSES[1:5]):
+                self.pose5_streak += 1
+                if self.pose5_streak >= 2:
+                    self.pose5_stage = min(2, self.pose5_stage + 1)
+                    self.pose5_streak = 0
+            else:
+                self.pose5_streak = self.pose5_stage = 0
+        if not self.ladder:
+            return
+        for pid in range(1, 5):
+            if pid in self.cleared or pid in self.review:
+                continue
+            row = ev.get('candidates', {}).get(POSES[pid], {})
+            j = self.pose_rung[pid]
+            angle = self.ladder[j]
+            if row.get('angle') != angle or row.get('episodes_per_mode') != 10:
+                self.qualifying[pid] = self.blocked[pid] = 0
+                continue
+            ok = row['mean'] >= 8 and row['sampled'] >= 5
+            self.qualifying[pid] = self.qualifying[pid] + 1 if ok else 0
+            self.blocked[pid] = self.blocked[pid] + 1 if row['mean'] <= 2 else 0
+            if self.qualifying[pid] >= 2 and self.cell_n[pid, j] >= 20:
+                self.passed[pid] = int(j)
+                self.qualifying[pid] = 0
+                if angle == 90:
+                    self.cleared.add(pid)
+                else:
+                    self.pose_rung[pid] = self._next(pid)
+            elif self.blocked[pid] >= 2:
+                self.blocked[pid] = 0
+                if self.passed[pid] == -1 and angle in (25, 22):
+                    self._insert_angle(pid, angle - 3)
+                elif self.passed[pid] >= 0 and pid not in self.bisected:
+                    self.bisected.add(pid)
+                    self._insert_angle(pid, (self.ladder[self.passed[pid]] + angle) / 2)
+                else:
+                    self.review.add(pid)
+
+    def _next(self, pid):
+        here = self.ladder[self.pose_rung[pid]]
+        return self.ladder.index(next((a for a in self.routes[pid] if a > here), 90))
+
+    def curriculum_state(self):
+        keys = ('pose5_stage', 'pose5_streak', 'panel_seeds', 'panel_alpha', 'ladder', 'routes',
+                'pose_rung', 'passed', 'cleared', 'qualifying', 'blocked', 'review', 'bisected',
+                'cell_n', 'cell_ema', 'cell_valid', 'pose_starts', 'pose_steps', 'pose_completed',
+                'fallen_success_total', 'fallen_full_success_total', 'last_eval_rec', 'stage',
+                '_stage_up', '_stage_down', 'diagnostics')
+        return dict(values={k: getattr(self, k) for k in keys}, rng=self.rng.bit_generator.state,
+                    initial=self.params.tilt_ladder_deg, force=self.force)
+
+    def restore_curriculum(self, state):
+        if state and state['initial'] == self.params.tilt_ladder_deg:
+            old = self.ladder
+            for k, v in state['values'].items():
+                setattr(self, k, v)
+            if old != self.ladder:
+                self.width = self.nb = len(self.ladder)
+                self.pose_bank, self.bank_tilt_deg = self._make_pose_bank()
+            self.rng.bit_generator.state = state['rng']
+            if self.panel_alpha != self.params.stand_blend_alpha or state['force'] != self.force:
+                self.qualifying = [0] * 6
+                self.blocked = [0] * 6
+                self.pose5_streak = 0
+                self.panel_alpha = self.params.stand_blend_alpha
+                if not self.params.ladder_frozen:
+                    self.pose5_stage = 0
+        else:
+            self.pose_starts.fill(0)
+        self.reset(np.arange(self.n))
+
     def _stage_probs(self):
         p = self.params
         return np.array([float(x) for x in (p.stage_protect, p.stage_transfer, p.stage_full)[self.stage].split(',')])
@@ -427,6 +621,8 @@ class RecoveryBatch:
         """Record strict eval recovery rate for DR gating and advance stage gates when stage_sampling is active."""
         self.last_eval_rec = float(ev.get('recovery_success_rate', 0.0))
         p = self.params
+        if not p.ladder_frozen and not self.adverse and not ev.get('adverse'):
+            self.advance_panel(ev)
         if not p.stage_sampling:
             return None
         rates = {k: v['success_rate'] for k, v in ev['per_pose'].items()}
@@ -450,13 +646,13 @@ class RecoveryBatch:
         p = self.params
         ema, n, valid = self.cell_ema, self.cell_n, self.cell_valid
         mastered = valid & (n >= p.cur_min_n) & (ema > p.cur_frontier_hi)
-        unlocked = np.zeros((6, NB), bool)
+        unlocked = np.zeros((6, self.width), bool)
         unlocked[:, 0] = True
-        for b in range(1, NB):
+        for b in range(1, self.width):
             unlocked[:, b] = (n[:, b - 1] >= p.cur_min_n) & (ema[:, b - 1] >= p.cur_unlock_ema)
         unlocked &= valid
         frontier = (ema >= p.cur_frontier_lo) & (ema <= p.cur_frontier_hi)
-        leak_mat = np.full((6, NB), p.cur_leak, dtype=float)
+        leak_mat = np.full((6, self.width), p.cur_leak, dtype=float)
         if p.cur_full_leak > 0:
             leak_mat[:, self.nb - 1] = max(p.cur_leak, p.cur_full_leak)
         weights = np.where(unlocked & ~mastered, np.where(frontier, p.cur_frontier_boost, 1.0),
@@ -466,7 +662,7 @@ class RecoveryBatch:
             keep[0, 0] = 1.0  # retention anchor: near-upright start
         keep /= keep.sum()
         if weights.sum() <= 0:
-            weights = np.zeros((6, NB))
+            weights = np.zeros((6, self.width))
             weights[1:, self.nb - 1] = 1.0
         weights /= weights.sum()
         probs = p.cur_mastered_frac * keep + (1.0 - p.cur_mastered_frac) * weights
@@ -479,6 +675,34 @@ class RecoveryBatch:
             pose_dist = np.where(row_sums > 0, p2 / np.maximum(row_sums, 1e-12), fallback)
             probs = (1.0 - 6.0 * floor_p) * p2 + floor_p * pose_dist
             probs /= probs.sum()
+        if self.reset_probs is not None and not self.ladder and not p.cur_adaptive:
+            probs.fill(0)
+            probs[0, 0] = 1.
+            probs[1:, -1] = 1.
+        if self.ladder:
+            weights = probs.sum(1)
+            probs.fill(0)
+            probs[0, 0], probs[5, -1] = weights[0], weights[5]
+            for pid in range(1, 5):
+                b = self.pose_rung[pid]
+                slots = ((-1, .6), (self.ladder.index(self.routes[pid][-2]), .3), (self.ladder.index(self.routes[pid][0]), .1)) if pid in self.cleared else (
+                    (self.passed[pid] if self.passed[pid] >= 0 else self.ladder.index(self.routes[pid][0]), .2), (b, .55), (self._next(pid), .15), (-1, .1))
+                for j, share in slots:
+                    probs[pid, j] += share
+                if not weights[pid] and self.reset_probs is None:
+                    probs[pid] = 0
+                elif self.reset_probs is None:
+                    probs[pid] *= weights[pid]
+        if self.reset_probs is not None and not p.recovery_eval:
+            # Last operation on pose mass. Preserve only conditional difficulty weights.
+            mass = self.reset_probs.copy()
+            if p.pose5_stage_gate:
+                mass[5] = self.pose5_stage * .05
+                mass[:5] *= 1 - mass[5]
+            for i in range(6):
+                if probs[i].sum() == 0:
+                    probs[i, -1 if i else 0] = 1
+                probs[i] *= mass[i] / probs[i].sum()
         return probs.reshape(-1), unlocked
 
     def _record_outcomes(self, terminal, success):
@@ -512,17 +736,22 @@ class RecoveryBatch:
         p = self.params
         self.update_dr_gate(recent_succ)
         probs, unlocked = self._cell_probs()
-        if p.stage_sampling:
+        if p.stage_sampling and self.reset_probs is None and not self.ladder:
             sp = self._stage_probs()
             pose_probs = np.round(sp / sp.sum(), 3).tolist()
         else:
-            pose_probs = np.round(probs.reshape(6, NB).sum(1), 3).tolist()
+            pose_probs = np.round(probs.reshape(6, self.width).sum(1), 3).tolist()
         return {'stage': self.stage, 'dr_scale': round(self.dr_scale, 4),
                 'fallen_success_total': int(self.fallen_success_total),
                 'fallen_full_success_total': int(self.fallen_full_success_total),
                 'last_eval_rec': round(self.last_eval_rec, 4),
                 'cell_ema': np.round(self.cell_ema, 3).tolist(), 'cell_n': self.cell_n.tolist(),
-                'pose_probs': pose_probs,
+                'pose_probs': pose_probs, 'pose_starts': self.pose_starts.tolist(),
+                'pose_steps': self.pose_steps.tolist(), 'pose_completed': self.pose_completed.tolist(),
+                'pose5_stage': self.pose5_stage, 'pose_rung': self.pose_rung.tolist(),
+                'rung_degrees': list(self.ladder), 'cleared': sorted(self.cleared),
+                'passed': self.passed.copy(), 'qualifying': self.qualifying.copy(),
+                'rung_diagnostics': self.diagnostics, 'review': sorted(self.review),
                 'unlocked_bins': unlocked.sum(1).tolist()}
 
     # ------------------------------------------------------------------ reset / observation
@@ -532,15 +761,19 @@ class RecoveryBatch:
         if not count:
             return
         p = self.params
-        if p.stage_sampling and not p.recovery_eval and p.recovery_pose < 0:
+        if not p.recovery_eval and (self.reset_probs is not None or self.ladder):
+            probs, _ = self._cell_probs()
+            cell = self.rng.choice(probs.size, count, p=probs)
+            pid, bid = divmod(cell, self.width)
+        elif p.stage_sampling and not p.recovery_eval and p.recovery_pose < 0:
             pid = self.rng.choice(6, count, p=self._stage_probs() / self._stage_probs().sum())
             share = float(p.stage_inter_share.split(',')[self.stage])
             inter = (self.rng.random(count) < share) & (pid > 0) & (self.nb > 1)
             bid = np.where(pid > 0, np.where(inter, 1, self.nb - 1), 0)
         elif p.cur_adaptive and not p.recovery_eval and p.recovery_pose < 0:
             probs, _ = self._cell_probs()
-            cell = self.rng.choice(6 * NB, count, p=probs)
-            pid, bid = cell // NB, cell % NB
+            cell = self.rng.choice(6 * self.width, count, p=probs)
+            pid, bid = cell // self.width, cell % self.width
         else:
             # Keep all fall directions represented throughout the curriculum.
             level0 = [.10, .22, .22, .16, .16, .14] if p.pose_probs_0n_r2 else [.70, .12, .12, .02, .02, .02]
@@ -552,8 +785,20 @@ class RecoveryBatch:
             if p.recovery_pose >= 0:
                 pid[:] = p.recovery_pose
             bid = np.where(pid > 0, self.nb - 1, 0)
+        self.reset_index[ids] += 1
+        self.pose_starts += np.bincount(pid, minlength=6)
         self.pose_id[ids] = pid
         self.bin_id[ids] = bid
+        if self.ladder:
+            self.episode_deg[ids] = np.asarray(self.ladder)[bid]
+        else:
+            if p.recovery_eval:
+                angle = math.degrees(SIDE_ANGLES[p.eval_legacy_bin]) if p.eval_legacy_bin >= 0 else 90.
+                self.episode_deg[ids] = p.eval_tilt_deg or angle
+            else:
+                self.episode_deg[ids] = np.degrees(np.asarray(SIDE_ANGLES)[bid])
+        self.episode_deg[ids[pid == 0]] = 0
+        self.episode_deg[ids[pid == 5]] = 180
         self.state[ids] = self.pose_bank[pid, bid, self.rng.integers(0, 3, count)]
         self.q[ids, :2] = self.rng.uniform(-1, 1, (count, 2))
         self.age[ids] = self.ret[ids] = self.stable_steps[ids] = 0
@@ -600,8 +845,13 @@ class RecoveryBatch:
         self.action_hist[ids] = 0
         self._randomize(ids)
         self.controls[ids] = 0.
-        self.controls[np.ix_(ids, np.arange(self.nsub), self.spring_act)] = p.gas_spring_force
+        self.controls[np.ix_(ids, np.arange(self.nsub), self.spring_act)] = self.force
         self.hist[ids] = self._frame(ids)[:, None]
+        if self.ladder or p.recovery_eval or p.guard_forensics:
+            for arr in self.diag.values():
+                arr[ids] = 0
+            self.diag['initial_h'][ids] = self.diag['max_h'][ids] = self.q[ids, 2]
+            self.diag['peak_up_z'][ids] = up_in_body(self.q[ids, 3:7])[:, 2]
         self.phi[ids] = self._phi(up_in_body(self.q[ids, 3:7])[:, 2], self.q[ids, 2], self.support[ids])
 
     def _randomize(self, ids):
@@ -653,8 +903,10 @@ class RecoveryBatch:
             for c in d.contact:
                 if self.floor in (c.geom1, c.geom2) and c.dist <= .003:
                     touch.add(c.geom2 if c.geom1 == self.floor else c.geom1)
+            self.contacts[i, :2] = [g in touch for g in self.wheel_geoms]
             self.support[i] = .5 * sum(g in touch for g in self.wheel_geoms)
             self.head_contact[i] = any(m.geom_bodyid[g] in self.head_bodies for g in touch)
+            self.contacts[i, 2] = self.head_contact[i]
         return imu
 
     def _frame(self, ids=None):
@@ -719,6 +971,10 @@ class RecoveryBatch:
         wheel_cap *= np.clip(1 - np.abs(speed[:, 4:]) / p.wheel_no_load_speed, 0., 1.)
         wheels = np.clip(p.wheel_output_limit * action[:, 4:6] * self.motor_scale[:, 4:6], -wheel_cap, wheel_cap)
         head = self._head_pd(self.q, self.v, action[:, 6:] * self.motor_scale[:, 6:], up)
+        if p.guard_forensics:
+            self.requested = np.column_stack((tau, p.wheel_output_limit * action[:, 4:6] *
+                                               self.motor_scale[:, 4:6], self.requested_head))
+            self.diff_target = target
         return np.column_stack((np.clip(tau, -cap, cap), wheels, head))
 
     def _reward(self, up, height, lin_speed, angular_speed, stable, raw, torques, overflow,
@@ -760,6 +1016,8 @@ class RecoveryBatch:
         t_h = np.clip((height_m - 0.34) / max(1e-6, h_lo - 0.34), 0.0, 1.0)
         t_u = np.clip((up_z - 0.85) / 0.05, 0.0, 1.0)
         g = (t_h * t_h * (3.0 - 2.0 * t_h)) * (t_u * t_u * (3.0 - 2.0 * t_u))
+        if self.params.stand_blend_alpha == 0:
+            return raw.copy(), g
         self.stand_ref_xy = np.where((g <= 0.0)[:, None], self.q[:, :2], self.stand_ref_xy)
         hips = self.q[:, self.hq[:4]].reshape(-1, 2, 2)
         q_mid = hips.mean((1, 2))
@@ -787,18 +1045,113 @@ class RecoveryBatch:
             cmd[:, :6] = (1.0 - wb) * raw[:, :6] + wb * ref6
         return cmd, g
 
+    def _diagnose(self, info, terminal, success, up, height, g, prev_support, prev_hold):
+        d = self.diag
+        d['start_g'][self.ep_steps == 1] = g[self.ep_steps == 1]
+        np.maximum(d['max_h'], height, out=d['max_h'])
+        np.maximum(d['peak_up_z'], up, out=d['peak_up_z'])
+        np.maximum(d['max_hold'], self.stable_steps, out=d['max_hold'])
+        for key, condition in (
+                ('lift_onset', height > d['initial_h'] + .01),
+                ('first_capture', (height > .34) & (up > .85)),
+                ('first_positive_g', g > 0), ('first_wheel_contact', self.support > 0),
+                ('first_head_contact', self.head_contact)):
+            mask = (d[key] == 0) & condition
+            d[key][mask] = self.ep_steps[mask]
+        d['support_loss'] += self.support < prev_support
+        d['hold_interruptions'] += (prev_hold > 0) & (self.stable_steps == 0)
+        d['entered_from_zero'][:] = (d['start_g'] == 0) & (d['first_positive_g'] > 0)
+        d['strict_success'][:] = success & (self.stable_steps >= 50)
+        records = []
+        for i in np.flatnonzero(terminal):
+            row = {k: float(v[i]) for k, v in d.items()}
+            key = f'{self.pose_id[i]}/{self.episode_deg[i]:g}'
+            records.append(dict(row, pose_angle=key))
+            totals = self.diagnostics.setdefault(key, {'episodes': 0})
+            totals['episodes'] += 1
+            for k, v in row.items():
+                totals[k] = totals.get(k, 0.) + v
+                if k.startswith('first_') or k == 'lift_onset':
+                    totals[k + '_count'] = totals.get(k + '_count', 0) + int(v > 0)
+        info['episode_diagnostics'] = records
+
+    def _history(self, i, count):
+        return [{k: v[j % 32, i].tolist() for k, v in self.ring.items()}
+                for j in range(self.ring_index - min(32, count), self.ring_index)]
+
+    def trace(self, i, **extra):
+        m = self.models[i]
+        return dict(env_index=int(i), seed=self.seed, rng=self.rng.bit_generator.state,
+                    pose_id=int(self.pose_id[i]), bin_id=int(self.bin_id[i]),
+                    angle_deg=float(self.episode_deg[i]), reset_index=int(self.reset_index[i]),
+                    age=int(self.age[i]), hold=int(self.stable_steps[i]), alpha=self.params.stand_blend_alpha,
+                    pre_reset_state=self.state[i].tolist(),
+                    motor_scale=self.motor_scale[i].tolist(), force=self.force,
+                    friction=float(m.geom_friction[self.floor, 0]),
+                    wheel_params={k: getattr(m, k)[self.hv[4:]].tolist()
+                                  for k in ('dof_damping', 'dof_frictionloss', 'dof_armature')},
+                    **extra)
+
+    def _forensics(self, info, before, states, raw, cmd, success, failed, timeout):
+        p = self.params
+        guard, solver = info['differential_stop'], info['solver_error']
+        lo = p.hip_diff_min - p.hip_diff_guard_margin
+        hi = p.hip_diff_max + p.hip_diff_guard_margin
+        a, b = 1 + self.hq[:4:2], 1 + self.hq[1:4:2]
+        frames = dict(step_i=self.ep_steps, pose_id=self.pose_id, bin_id=self.bin_id,
+                      hip_diff=self.state[:, a] - self.state[:, b], raw_action=raw,
+                      blended_command=cmd, applied_command=info['applied_command'],
+                      requested_torques=self.requested, applied_torques=info['torques'],
+                      clipped=self.requested != info['torques'], contacts=self.contacts,
+                      stand_blend_g=info['stand_blend_g'], h=self.q[:, 2],
+                      up_z=up_in_body(self.q[:, 3:7])[:, 2], diff_target=self.diff_target,
+                      termination_flags=np.column_stack((guard, solver, success, failed, timeout)),
+                      initial_state=before, delay=self.action_hist)
+        traces = []
+        for i in np.flatnonzero(guard | solver):
+            seq = np.vstack((before[i], states[i]))
+            diff = seq[:, a] - seq[:, b]
+            vel = seq[:, 1+self.m.nq:]
+            rate = vel[:, self.hv[:4:2]] - vel[:, self.hv[1:4:2]]
+            margins = np.stack((diff-lo, hi-diff), axis=-1)
+            hits = np.flatnonzero((margins <= 1e-12).any((1, 2)))
+            traces.append(self.trace(i, history=self._history(i, self.ep_steps[i]-1),
+                trigger={k: v[i].tolist() for k, v in frames.items()},
+                differential_stop=bool(guard[i]), solver_error=bool(solver[i]),
+                flag_order=['differential_stop','solver_error','success','failed','timeout'],
+                contact_order=['left_wheel','right_wheel','head'], limits=[lo, hi],
+                tolerance=1e-12, wrapped=False, overflow_limit=p.hip_diff_guard_margin,
+                soft_limits=[p.hip_diff_min, p.hip_diff_max], control_dt=self.dt,
+                elapsed=float(seq[-1, 0]-seq[0, 0]), finite=bool(np.isfinite(seq).all()),
+                time_atol=1e-7, time_rtol=1e-5, first_guard_substep=int(hits[0]) if hits.size else None,
+                substep_diff=diff.tolist(), substep_rate=rate.tolist(), substep_states=seq.tolist(),
+                signed_margins=margins.tolist(), min_margin=margins.min(0).tolist(),
+                max_margin=margins.max(0).tolist(), obs_history=self.hist[i].tolist(),
+                ref_delay=self.stand_ref_hist[i].tolist(), ref_xy=self.stand_ref_xy[i].tolist()))
+        if traces:
+            info['guard_forensic_traces'] = traces
+        if not self.ring:
+            self.ring = {k: np.empty((32,) + v.shape, v.dtype) for k, v in frames.items()}
+        for key, values in frames.items():
+            self.ring[key][self.ring_index % 32] = values
+        self.ring_index += 1
+
     def step(self, actions):
         p = self.params
-        raw = np.clip(np.asarray(actions, float), -1, 1)
+        raw = np.asarray(actions, float)
         if raw.shape != (self.n, self.act_dim) or not np.isfinite(raw).all():
             raise ValueError('Expected finite [num_envs, 8] commands')
+        raw = np.clip(raw, -1, 1)
+        before = self.state
+        prev_support = self.support.copy()
+        prev_hold = self.stable_steps
         cmd, g = self._stand_blend(raw)
         self.action_hist[:, :-1] = self.action_hist[:, 1:]
         self.action_hist[:, -1] = cmd
         torques = self.torques(self.action_hist[:, 0])
         self.controls.fill(0)
         self.controls[:, :, self.act] = torques[:, None]
-        self.controls[:, :, self.spring_act] = p.gas_spring_force
+        self.controls[:, :, self.spring_act] = self.force
         old_time = self.state[:, 0].copy()
         states, _ = self.pool.rollout(self.models, self.data, self.state, self.controls)
         # Inspect the whole control interval, including the initial condition.
@@ -893,6 +1246,20 @@ class RecoveryBatch:
                 'head_push_contact': self.head_contact & (up < .8), 'torques': torques,
                 'solver_error': solver_error, 'differential_stop': guard, 'stall_stop': stall_fail,
                 'hip_torque_mean_nm': float(np.abs(torques[:, :4]).mean()), 'hip_torque_max_nm': float(np.abs(torques[:, :4]).max())}
+        info['applied_command'] = self.action_hist[:, 0].copy()
+        self.pose_steps += np.bincount(self.pose_id, minlength=6)
+        self.pose_completed += np.bincount(self.pose_id[terminal], minlength=6)
+        self.adverse |= bool((guard | solver_error).any())
+        if p.guard_forensics:
+            # Preserve nonfinite observations or rewards on the same pre-reset path.
+            nonfinite = ~(np.isfinite(obs).all(1) & np.isfinite(priv).all(1) &
+                          np.isfinite(torques).all(1) & np.isfinite(g) & np.isfinite(reward))
+            if nonfinite.any():
+                info['solver_error'] = solver_error | nonfinite
+                self.adverse = True
+            self._forensics(info, before, states, raw, cmd, success, failed, timeout)
+        if self.ladder or p.recovery_eval or p.guard_forensics:
+            self._diagnose(info, terminal, success, up, height, g, prev_support, prev_hold)
         self._record_outcomes(terminal, success)
         self.reset(np.flatnonzero(terminal))
         # Recovery completion and deadline are true task terminals, without value bootstrapping.

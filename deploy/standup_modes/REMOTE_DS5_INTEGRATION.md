@@ -7,7 +7,7 @@ Use one setting, `standup_mode`, in place of the legacy 30° tilt startup. Parse
 | `rl_unified` | `RL_UNIFIED` | v6 with the crouch wrapper below | Keep the same actor and history |
 | `lqr_to_rl_walk` | `LQR_TO_RL_WALK` | LQR and virtual model control (VMC) | Blend into v5 over 0.20 s |
 
-The paths under `modes` are relative to the RL repository. The v5 file was present locally. The v6 path is an expected export location. Check the v6 training manifest, wrapper revision and model before enabling it. Neither actor was executed in this regression.
+The paths under `modes` are relative to the RL repository. The v5 file was present locally. The v6 path is an expected export location. Check the v6 training manifest, wrapper revision and model before enabling it. The stand-up regression runs without inference. The separately supplied crossover report covers v5 under a different auxiliary-axis configuration.
 
 ## Transition and failure handling
 
@@ -27,13 +27,20 @@ Run the actor every 20 ms. Flatten five float32 frames from oldest to newest int
 | 0–2 | 0.25 × body gyro |
 | 3–5 | world up expressed in body axes |
 | 6–8 | vx, 0.5 × wz, 10 × height command in metres |
-| 9–12 | calibrated hip angles minus [0.425, −0.225, 0.425, −0.225] |
+| 9–12 | calibrated hip angles minus `ACTOR_NOM` |
 | 13–16 | 0.12 × hip rates |
 | 17–18 | 0.05 × wheel rates |
 | 19–22 | sin(yaw), cos(yaw), 2 × pitch, 0.2 × yaw rate of the auxiliary axes |
 | 23–28 | preceding normalized action in chassis order |
 
-Use the nominal hip reference in the observation throughout the ramp. Use the moving reference only in the motor wrapper. Subtract encoder offsets once. Unit gear and calibrated angles are assumed below. For both actor routes use the following C++17 wrapper, with `unified` true only for the v6 crouch episode. The constants match the local `full_vehicle_env.py` defaults and v5 `run.json` with nominal motor factors. Check the final v6 run for overrides.
+There are two distinct hip references. Subtract encoder offsets once.
+
+| Python / JSON / C++ | Source and use |
+| --- | --- |
+| `NOM` / `nom_hips` / `nom` | XML stand key for LQR trajectory, FK and readiness |
+| `ACTOR_NOM` / `actor_nom_hips` / `actorNom` | Training `springless_equilibrium` for actor observations, hip targets and inverse action reconstruction |
+
+Subtract the fixed actor reference even while standing up. Only the motor wrapper uses a moving target. The C++17 example assumes unit gear and calibrated angles. Pass `unified=true` only for the v6 crouch episode. The constants match the local `full_vehicle_env.py` defaults and v5 `run.json` with nominal motor factors. Check the final v6 run for overrides.
 
 ## Route 1 and the shared actor torque conversion
 
@@ -45,7 +52,9 @@ Use the nominal hip reference in the observation throughout the ramp. Use the mo
 using H = std::array<double,4>;
 using T = std::array<double,6>;
 using W = std::array<double,2>;
-constexpr H nom{.425,-.225,.425,-.225}, ff{8.2129,-9.0951,8.3367,-9.2452};
+inline constexpr H nom{.425,-.225,.425,-.225}, ff{8.2129,-9.0951,8.3367,-9.2452};
+constexpr H actorNom{.4099213654084976,-.24506667006953584,
+                     .4099375725125332,-.24396352376926714};
 double unit(double x) { return std::clamp(x,0.,1.); }
 double smooth(double u) { u=unit(u); return u*u*(3-2*u); }
 double hc(double v) { return 26*.96*unit(1-std::abs(v)/23.0383); }
@@ -59,7 +68,7 @@ T actorTorque(bool unified, double t, H start, H q, H dq, W dw,
     H target{};
     T tau{};
     for (int i=0;i<4;++i) {
-        double ref = (1-s)*start[i]+s*nom[i];
+        double ref = (1-s)*start[i]+s*actorNom[i];
         target[i]=ref+.35*std::clamp(action[i],-1.,1.);
     }
     for (int i : {0,2}) {
@@ -202,13 +211,52 @@ struct History {
     }
     void applied(T tau,H q,H dq) {
         for(int i=0;i<4;++i)
-            last[i]=std::clamp(((tau[i]-ff[i]+2.6*dq[i])/80+q[i]-nom[i])/.35,-1.,1.);
+            last[i]=std::clamp(((tau[i]-ff[i]+2.6*dq[i])/80+q[i]-actorNom[i])/.35,-1.,1.);
         for(int i=4;i<6;++i) last[i]=std::clamp(tau[i]/4.2,-1.,1.);
     }
 };
 ```
 
-At each tick push before recording that tick's command. Start v5 at the first eligible full 50 Hz frame. Keep both torque endpoints live, holding the latest actor output between inference ticks. Apply `(1-s)*stand + s*walk` with `s=smooth((t-switchTime)/.20)`, then reapply motor limits. Keep one common transport queue. After blending, store the preceding actor action directly. The smoothstep has zero derivative at both ends and starts at the current stand torque. A real actor rollout is still required to measure the torque derivative during crossover.
+At each 50 Hz tick push before recording that tick's command. Start v5 at the first eligible full frame. After blending, store the previous raw normalized actor output for the next observation, matching `self.last = a_raw` in training.
+
+### Route 2 transport and local feedback
+
+Keep LQR and RL transport separate. An LQR message carries **six torques in Nm**. An RL message carries **six normalized action targets**. A 20 ms delay is one RL tick, or four stand ticks at 200 Hz. Use the existing transport latency once per path. Keep both paths running through the blend. Do not queue the blended torque again.
+
+The local DM4310 MIT PD loop uses current joint angles and rates every servo tick. Hold the latest received target between policy updates. The Python equivalent is `actor_torque(received_action, q_now, dq_now, dw_now, dh)`. A computed torque already includes the PD terms. If the motor implements PD internally, send its target and gains once and avoid adding a second PD correction.
+
+The C++ example assumes the transport has already delivered each input. Keep stand authority until the first valid action arrives. Start the 0.20 s blend clock on that servo tick. A missing initial packet must never be treated as a valid zero action.
+
+```cpp
+T localBlend(T receivedStandNm, T receivedAction, double elapsed,
+             H qNow, H dqNow, W dwNow) {
+    const double s = smooth(elapsed/.20);
+    const T walk = actorTorque(false,0.,actorNom,qNow,dqNow,dwNow,
+                               0.,0.,0.,receivedAction);
+    T result{};
+    for(int i=0;i<6;++i) {
+        double cap = i<4 ? std::min(23.8,hc(dqNow[i])) : wc(dwNow[i-4]);
+        double tau = (1-s)*receivedStandNm[i]+s*walk[i];
+        result[i] = std::clamp(tau,-cap,cap);
+    }
+    return result;
+}
+```
+
+The first sample preserves the current limited stand command. At the end of the blend use the live v5 endpoint and gradually release motion commands. The smoothstep has zero derivative at both ends. Measured torque changes can still arise from motion, limits and new policy targets.
+
+### Active gimbal hold PD during standup, handoff, and RL walk
+
+Leaving the gimbal axes passive (`0 Nm`) lets upper-body pitch sag onto its `+0.482 rad` mechanical stop, outside the `v5` training range `[-0.15, +0.20] rad` and causing immediate post-handoff failure. Run chassis-frame hold PD continuously across standup, blend, and RL walking (`Output.tau_gimbal` when passing `gimbal=(q_yaw, q_pitch, dq_yaw, dq_pitch)` to `step()`):
+
+```cpp
+std::array<double, 2> gimbalHoldPd(double qYaw, double qPitch, double dqYaw, double dqPitch, double wz) {
+    return {
+        std::clamp(-8.0 * qYaw - 0.52 * (dqYaw + 0.7 * wz), -6.65, 6.65),
+        std::clamp(-9.0 * qPitch - 0.46 * dqPitch, -3.91, 3.91),
+    };
+}
+```
 
 ## Reproduction and scope
 
@@ -234,3 +282,5 @@ MuJoCo 4.0.0 ran **44/44 passing** six-second scenarios on `recovery/urdf_reexpo
 | Maximum absolute wheel stagger at handoff | 12.012 mm |
 
 Closed-chain, floor-contact starts for f = 0.50, 0.70, 0.85 and 0.90 were 0.29179, 0.23833, 0.20538 and 0.19601 m. The symmetric differential is 0.65−2f, so f must stay below 0.905 for the inner guard. A level 0.187 m start was outside this tested range. The regression uses true height and velocity only for setup and evaluation. It checks the ring and first blend endpoint and keeps LQR active through 6 s. It does not establish general recovery from arbitrary postures, ONNX locomotion stability or hardware readiness.
+
+The verifier also checks the four reference angles against the training equilibrium solve, the five actor frames, the inverse action map and the local PD response to changing encoder readings under one held action. Separately, `lqr_onnx_crossover_verification.json` verifies 6/6 full 12 s MuJoCo + `onnxruntime` crossovers using `lqr_standup_controller.py`'s `actor_torque` and `gimbal_hold_pd` (including delayed/noisy `+4°` roll handing off at `2.40 s` and walking at `0.5172 m/s` with `0.195 cm` wheel stagger). The six-second offline suite focuses on standup, ring history, and blend continuity rather than hardware deployment readiness.

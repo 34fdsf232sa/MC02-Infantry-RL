@@ -397,6 +397,7 @@ def write_checkpoint(
     wm_opt: torch.optim.Optimizer | None = None,
     dr_scale: float | None = None,
     ctbc_ff_scale: float | None = None,
+    env=None,
 ) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     payload = {
@@ -420,6 +421,12 @@ def write_checkpoint(
         payload["world_model"] = world_model.state_dict()
     if wm_opt is not None:
         payload["wm_opt"] = wm_opt.state_dict()
+    if env is not None:
+        payload['curriculum_state'] = env.curriculum_state()
+        payload['torch_rng'] = torch.get_rng_state()
+        payload['numpy_rng'] = np.random.get_state()
+        if torch.cuda.is_available():
+            payload['cuda_rng'] = torch.cuda.get_rng_state_all()
     torch.save(payload, tmp)
     os.replace(tmp, path)
 
@@ -428,6 +435,105 @@ def write_checkpoint(
 def clamp_std(net, args):
     for group, channels in (('hip', slice(4)), ('wheel', slice(4, 6)), ('head', slice(6, 8))):
         net.log_std[channels].clamp_(min=math.log(getattr(args, group + '_std_floor')))
+
+
+class SafetyStop(RuntimeError):
+    pass
+
+
+def checked_step(env, action, out, context, abort=True):
+    bad = ~np.isfinite(action).all(1)
+    result = None
+    traces = []
+    if not bad.any():
+        result = env.step(action)
+        info = result[-1]
+        traces = info.get('guard_forensic_traces', [])
+        for array in (*result[:3], *result[5:7], info['torques'], info['stand_blend_g']):
+            bad |= ~np.isfinite(array.reshape(env.n, -1)).all(1)
+        guard = info['differential_stop']
+        solver = info['solver_error']
+        if not (bad | guard | solver).any():
+            return result
+    else:
+        guard = solver = np.zeros(env.n, bool)
+    for i in np.flatnonzero(bad & ~(guard | solver)):
+        traces.append(env.trace(i, nonfinite=True, action=action[i].tolist(),
+                                history=env._history(i, env.ep_steps[i]) if env.ring else []))
+    event = dict(context=context, guard_stops=int(guard.sum()), solver_errors=int(solver.sum()),
+                 nonfinite=int(bad.sum()), guard_forensic_traces=traces)
+    if out is not None:
+        # Keep invalid values explicit and the trace readable by strict JSON parsers.
+        atomic_json(out / 'guard_forensics.json',
+                    json.loads(json.dumps(event), parse_constant=str))
+    if abort or bad.any():
+        raise SafetyStop('guard-or-solver-abort', event)
+    return result
+
+
+def rehearse_balance(args, params, net, rms, device, lr, alpha):
+    from dataclasses import replace
+    from contextlib import closing
+    if not 0 < alpha <= 1:
+        raise ValueError('Rehearsal requires an accepted assisted checkpoint')
+    p = replace(params, stand_blend_alpha=alpha, stagger_init_age=0, guard_forensics=1)
+    n = min(256, args.num_envs)
+    samples = [[] for _ in range(n)]
+    success = []
+    with closing(RecoveryBatch(args.model, n, min(n, args.threads), args.seed + 8371, p)) as env, torch.no_grad():
+        obs = env.observe()
+        active = np.ones(n, bool)
+        delayed = deque(maxlen=1 + p.action_delay_steps)
+        for _ in range(env.max_steps):
+            x = torch.as_tensor(obs, dtype=torch.float32, device=device)
+            if rms is not None:
+                x = rms.normalize(x)
+            teacher = net.actor_mean(x)
+            action = teacher.tanh().masked_fill(~torch.isfinite(teacher), float('nan'))
+            obs, _, _, done, trunc, _, _, info = checked_step(
+                env, action.cpu().numpy(), args.out, dict(phase='rehearsal'))
+            delayed.append((x, info['stand_blend_g']))
+            if len(delayed) == delayed.maxlen:
+                # Pair the command that reached the actuators with its originating observation.
+                origin, gate = delayed[0]
+                for i in np.flatnonzero(active & (gate >= args.distill_min_g)):
+                    samples[i].append((origin[i], info['applied_command'][i, :6].copy()))
+            for j, i in enumerate(np.flatnonzero(done | trunc)):
+                if active[i] and info['success'][j] and samples[i]:
+                    success.append(samples[i])
+                active[i] = False
+            if not active.any():
+                break
+    if len(success) < 2:
+        return dict(accepted=False, reason='insufficient successful episodes', episodes=len(success))
+    cut = max(1, len(success) // 5)
+    def tensors(episodes):
+        x, y = zip(*(pair for ep in episodes for pair in ep))
+        return torch.stack(x).detach(), torch.as_tensor(np.asarray(y), device=device, dtype=torch.float32)
+    x, y = tensors(success[cut:])
+    vx, vy = tensors(success[:cut])
+    snapshot = copy.deepcopy(net.state_dict())
+    with torch.no_grad():
+        old = net.actor_mean(vx)
+        std = net.log_std.clamp(net.log_std_min, net.log_std_max).exp()
+    # Separate optimizer leaves PPO moments and likelihood buffers untouched.
+    fit = torch.optim.Adam(net.parameters(), lr=lr)
+    for ids in torch.randperm(len(x), device=device).split(args.minibatch):
+        loss = nn.functional.mse_loss(net.act_deterministic(x[ids])[:, :6], y[ids])
+        fit.zero_grad(set_to_none=True)
+        loss.backward()
+        fit.step()
+    with torch.no_grad():
+        new = net.actor_mean(vx)
+        kl = float(.5 * ((new-old)/std).square().sum(1).mean())
+        mse = float(nn.functional.mse_loss(new.tanh()[:, :6], vy))
+    accepted = math.isfinite(kl) and math.isfinite(mse) and kl < args.distill_max_kl
+    if not accepted:
+        net.load_state_dict(snapshot)
+    if not math.isfinite(kl + mse):
+        raise SafetyStop('nonfinite rehearsal')
+    return dict(accepted=accepted, epochs=1, train=len(x), validation=len(vx),
+                validation_kl=kl, validation_mse=mse, teacher_alpha=alpha)
 
 
 def main(args, evaluate):
@@ -441,6 +547,51 @@ def main(args, evaluate):
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
+    from train_recovery_v3 import resume_dynamics, panel, withdrawal_probe, withdrawal_review
+    from recovery_env_v3 import POSES
+    from dataclasses import replace
+    ckpt = {}
+    withdrawal = None
+    if args.resume is not None:
+        ckpt = torch.load(args.resume, map_location=device, weights_only=False)
+        resume_dynamics(args, ckpt.get('config', {}))
+        if args.profile == 'v6.3_360_head' and args.out.resolve() == args.resume.resolve().parent:
+            raise ValueError('Use a separate output for each guarded pilot')
+        if args.profile == 'v6.3_360_head' and not args.eval_only:
+            parent = ckpt['config']
+            if args.lane == 'A' and (args.gas_spring_force or parent.get('gas_spring_force')
+                                     or parent.get('screened_donor')):
+                raise ValueError('Use a separate screened B branch for force transfer')
+            if args.lane == 'B' and not args.guard_screen_report:
+                raise ValueError('Missing B screen report')
+            old_alpha = parent['dynamics']['stand_blend_alpha']
+            previous = parent.get('withdrawal')
+            if previous and not previous['accepted']:
+                if args.stand_blend_alpha != old_alpha or parent['gas_spring_force'] != args.gas_spring_force:
+                    raise ValueError('Resume the accepted parent before changing assistance or force')
+                withdrawal = copy.deepcopy(previous)
+            elif args.stand_blend_alpha < old_alpha:
+                if parent['gas_spring_force'] != args.gas_spring_force:
+                    raise ValueError('Hold force fixed during withdrawal')
+                if not ckpt.get('curriculum_state', {}).get('values', {}).get('pose5_stage', 0):
+                    raise ValueError('Require two qualifying full panels before main-branch withdrawal')
+                withdrawal = dict(alpha=args.stand_blend_alpha, parent_alpha=old_alpha,
+                    parent=str(args.resume), accepted=False, streak=0, seeds=[],
+                    start=int(ckpt['iteration']), retained=list(POSES[1:5]))
+            if withdrawal:
+                args.ladder_frozen = 1
+                remaining = 40 - (int(ckpt['iteration']) - withdrawal['start'])
+                if remaining <= 0:
+                    raise ValueError('Withdrawal failed at 40 updates. Resume the accepted parent.')
+                args.max_updates = min(args.max_updates or 20, 20, remaining)
+        if args.guard_screen_report and not args.eval_only:
+            screen = json.loads(args.guard_screen_report.read_text())
+            digest = ckpt.get('config', {}).get('screened_donor') or hashlib.sha256(args.resume.read_bytes()).hexdigest()
+            if (not screen.get('passed') or screen.get('checkpoint_sha256') != digest
+                    or screen.get('frozen_updates') != 32 or len(screen.get('stress', ())) != 16
+                    or any(screen.get(k, 1) for k in ('guard_stops', 'solver_errors', 'nonfinite'))
+                    or any(screen.get('lateral', {}).get(k, 0) < 8 for k in ('left','right'))):
+                raise ValueError('B training requires a passing screen for this donor')
     params = RecoveryDynamics(**{k: getattr(args, k) for k in asdict(RecoveryDynamics()).keys()})
     args.out.mkdir(parents=True, exist_ok=True)
     env = RecoveryBatch(args.model, args.num_envs, args.threads, seed=args.seed, tuning=params)
@@ -465,7 +616,6 @@ def main(args, evaluate):
     resume_wm_sd = None
     resume_wm_opt_sd = None
     if args.resume is not None:
-        ckpt = torch.load(args.resume, map_location=device, weights_only=False)
         net.load_state_dict(ckpt["model"])
         if "optimizer" in ckpt and not args.eval_only:
             opt.load_state_dict(ckpt["optimizer"])
@@ -481,7 +631,12 @@ def main(args, evaluate):
         if params.curriculum:
             env.set_curriculum_level(int(ckpt.get("curriculum_level", 0)))
             env.dr_scale = float(ckpt.get("dr_scale", 0.))
-            env.reset(np.arange(env.n))
+        env.restore_curriculum(ckpt.get('curriculum_state'))
+        if 'torch_rng' in ckpt:
+            torch.set_rng_state(ckpt['torch_rng'].cpu())
+            np.random.set_state(ckpt['numpy_rng'])
+            if device.type == 'cuda' and 'cuda_rng' in ckpt:
+                torch.cuda.set_rng_state_all([s.cpu() for s in ckpt['cuda_rng']])
         if (args.out / "best.pt").is_file():
             best = float(ckpt.get("best", -1e9))
         if args.resume_clamp_std:
@@ -500,6 +655,7 @@ def main(args, evaluate):
 
     config = {
         "env_version": env.environment_version,
+        "screened_donor": digest if args.resume and args.guard_screen_report and not args.eval_only else None,
         "patch": env.environment_version,
         "model": str(args.model),
         "scene_sha256": hashlib.sha256(args.model.read_bytes()).hexdigest()[:16],
@@ -526,7 +682,7 @@ def main(args, evaluate):
 
     try:
         if args.eval_only:
-            stats = evaluate(args.model, params, net, device, args, obs_rms)
+            stats = evaluate(args.model, params, net, device, args, obs_rms, env, iteration)
             atomic_json(args.out / "evaluation.json", stats)
             print(json.dumps(stats, indent=2), flush=True)
             return
@@ -593,6 +749,32 @@ def main(args, evaluate):
             config["wm_loaded"] = wm_loaded
             config["wm_warmup_iters"] = wm_warmup_iters
 
+        if withdrawal:
+            config['withdrawal'] = withdrawal
+            if 'probe' not in withdrawal:
+                @torch.no_grad()
+                def probe(alpha):
+                    return {name: sum(r[1] for r in panel(args.model,
+                            replace(params, stand_blend_alpha=alpha), net, device, obs_rms,
+                            i, args.seed + 901 + i, 10, args.threads, out=args.out, collector=iteration))
+                            for i, name in enumerate(POSES[:5])}
+                parent_rates = probe(withdrawal['parent_alpha'])
+                test = withdrawal_probe(parent_rates, probe(params.stand_blend_alpha), withdrawal['retained'])
+                withdrawal['probe'] = test
+                if not test['passed']:
+                    half = (params.stand_blend_alpha + withdrawal['parent_alpha']) / 2
+                    test['half_alpha'] = half
+                    test['retry'] = withdrawal_probe(parent_rates, probe(half), withdrawal['retained'])
+                    atomic_json(args.out / 'withdrawal_probe.json', test)
+                    if test['retry']['passed'] or not args.distill_balance_epoch:
+                        raise SafetyStop('withdrawal blocked, see withdrawal_probe.json')
+                atomic_json(args.out / 'withdrawal_probe.json', test)
+        if args.distill_balance_epoch:
+            alpha = ckpt.get('config', {}).get('dynamics', {}).get('stand_blend_alpha', 0)
+            config['rehearsal'] = rehearse_balance(args, params, net, obs_rms, device, cur_lr, alpha)
+            atomic_json(args.out / 'rehearsal.json', config['rehearsal'])
+            if withdrawal and not withdrawal['probe']['passed'] and not config['rehearsal']['accepted']:
+                raise SafetyStop('rehearsal rejected, resume accepted parent')
         atomic_json(args.out / "run.json", config)
         print(json.dumps({"startup": config}, ensure_ascii=False), flush=True)
         obs = env.observe()
@@ -662,7 +844,11 @@ def main(args, evaluate):
                     raw, logp, _, v = net(so, sc)
                     obuf[t], cbuf[t], abuf[t], oldlog[t], values[t] = so, sc, raw, logp, v
                     act_np = raw.tanh().cpu().numpy()
-                    obs, priv, r, fail, trunc, tobs, tpriv, info = env.step(act_np)
+                    if not torch.isfinite(raw).all() or not torch.isfinite(logp).all() or not torch.isfinite(v).all():
+                        act_np[~(torch.isfinite(raw).all(1) & torch.isfinite(logp) & torch.isfinite(v)).cpu().numpy()] = np.nan
+                    obs, priv, r, fail, trunc, tobs, tpriv, info = checked_step(
+                        env, act_np, args.out, dict(phase='rollout', collector_iteration=iteration,
+                        step=step, t=t, normalized=obs_rms is not None), args.abort_on_guard_or_solver)
                     if next_fbuf_raw is not None:
                         nf_raw = obs[:, -env.frame_dim :].copy()
                         if trunc.any():
@@ -811,6 +997,8 @@ def main(args, evaluate):
                         mean_pen = args.mean_reg * (mean.abs() - args.mean_reg_thr).clamp(min=0.0).square().mean()
                     loss = pol + 0.5 * val - eff_ent_coef * ent + 0.08 * aux_p + sym_loss + mean_pen
 
+                    if not torch.isfinite(loss):
+                        raise SafetyStop('nonfinite PPO loss')
                     opt.zero_grad(set_to_none=True)
                     if enc_head_opt is not None:
                         enc_head_opt.zero_grad(set_to_none=True)
@@ -856,6 +1044,9 @@ def main(args, evaluate):
                     for pg in opt.param_groups:
                         pg["lr"] = cur_lr
                 kl_stop = args.kl_stop if args.kl_stop > 0 else max(0.025, 4.0 * max(0.005, eff_desired_kl))
+                if not math.isfinite(mean_epoch_kl) or (args.abort_on_guard_or_solver and
+                        np.mean(kls) >= min(.025, kl_stop)):
+                    raise SafetyStop('update KL limit', float(np.mean(kls)))
                 if mean_epoch_kl > kl_stop:
                     break
 
@@ -1006,15 +1197,27 @@ def main(args, evaluate):
                 "stop_reason": _STOP["why"] if stop_now else "",
             }
             stats.update({"env_" + k: v for k, v in env_status.items()})
-            if iteration == 1 or iteration == start_iter + 1 or iteration % args.eval_every == 0 or step >= target_steps or stop_now:
-                ev = evaluate(args.model, params, net, device, args, obs_rms)
+            review_due = ((iteration - start_iter) % args.eval_every == 0 if params.tilt_ladder_deg
+                          else iteration == 1 or iteration == start_iter + 1 or iteration % args.eval_every == 0)
+            if review_due or step >= target_steps or stop_now:
+                ev = evaluate(args.model, params, net, device, args, obs_rms, env, iteration)
                 stats["evaluation"] = ev
                 if hasattr(env, "on_eval"):
                     stats["stage_name"] = env.on_eval(ev)
+                if withdrawal and review_due:
+                    withdrawal_review(withdrawal, ev)
+                    stats['withdrawal'] = withdrawal
+                    atomic_json(args.out / 'withdrawal_review.json', withdrawal)
+                    if not withdrawal['accepted'] and iteration - withdrawal['start'] >= 40:
+                        raise SafetyStop('withdrawal failed, resume accepted parent')
+                if env.review:
+                    stop_now = True
+                    _STOP.update(flag=True, why='rung-review')
+                    stats['stop_reason'] = _STOP['why']
                 near_rate = float(ev["per_pose"]["near_upright"]["success_rate"]) if "per_pose" in ev else 0.0
                 if args.select_mode == "fallen_first" and near_rate > best_near:
                     best_near = near_rate
-                    write_checkpoint(args.out / "best_near.pt", net, opt, step, iteration, config, best, env.curriculum_level, obs_rms, priv_rms, world_model, wm_opt, env.dr_scale, env.ctbc_ff_scale)
+                    write_checkpoint(args.out / "best_near.pt", net, opt, step, iteration, config, best, env.curriculum_level, obs_rms, priv_rms, world_model, wm_opt, env.dr_scale, env.ctbc_ff_scale, env)
                 pz = ev.get("per_zone", {})
                 s_sl = float(pz.get("slopes", {}).get("success_rate", ev["full_episode_fraction"]))
                 s_st = float(pz.get("steps", {}).get("success_rate", ev["full_episode_fraction"]))
@@ -1029,7 +1232,7 @@ def main(args, evaluate):
                     score = 10.0 * float(ev.get("recovery_success_rate", 0.0)) + near_rate + 1e-4 * rank_ret
                 if score > best:
                     best = score
-                    write_checkpoint(args.out / "best.pt", net, opt, step, iteration, config, best, env.curriculum_level, obs_rms, priv_rms, world_model, wm_opt, env.dr_scale, env.ctbc_ff_scale)
+                    write_checkpoint(args.out / "best.pt", net, opt, step, iteration, config, best, env.curriculum_level, obs_rms, priv_rms, world_model, wm_opt, env.dr_scale, env.ctbc_ff_scale, env)
                     wrap = ActorExportWrapper(copy.deepcopy(net).cpu(), obs_rms).eval()
                     dummy = torch.zeros((1, env.obs_dim), dtype=torch.float32)
                     try:
@@ -1045,12 +1248,15 @@ def main(args, evaluate):
                         os.replace(tmp_onnx, args.out / "actor_best.onnx")
                     except Exception as exc:
                         print(f'Actor export failed: {exc}', file=sys.stderr)
-            write_checkpoint(args.out / "checkpoint.pt", net, opt, step, iteration, config, best, env.curriculum_level, obs_rms, priv_rms, world_model, wm_opt, env.dr_scale, env.ctbc_ff_scale)
+            write_checkpoint(args.out / "checkpoint.pt", net, opt, step, iteration, config, best, env.curriculum_level, obs_rms, priv_rms, world_model, wm_opt, env.dr_scale, env.ctbc_ff_scale, env)
             with (args.out / "metrics.jsonl").open("a", encoding="utf-8") as f:
                 f.write(json.dumps(stats) + "\n")
             print(json.dumps(stats), flush=True)
             if stop_now:
                 print(f"STOP ({_STOP['why']}): final eval and checkpoint written", flush=True)
                 break
+    except SafetyStop as exc:
+        atomic_json(args.out / 'stop.json', dict(reason=exc.args[0], iteration=iteration, step=step))
+        raise SystemExit(exc.args[0]) from None
     finally:
         env.close()

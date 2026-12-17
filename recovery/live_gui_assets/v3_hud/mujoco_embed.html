@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>MuJoCo Native Viewer</title>
+  <style>
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #0C0E12; overflow: hidden; display: flex; flex-direction: column;
+    }
+    #screen { flex: 1; width: 100%; height: 100%; overflow: hidden; }
+    #badge {
+      position: fixed; bottom: 8px; left: 10px; z-index: 10;
+      background: rgba(12, 14, 18, 0.84); color: #8892A2; border: 1px solid #232832;
+      padding: 3px 8px; font: 11px/1.4 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
+      pointer-events: none;
+    }
+  </style>
+  <script type="module">
+    import RFB from './core/rfb.js';
+    const badge = document.getElementById('badge');
+    function connect() {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const basePath = location.pathname.replace(/\/(?:mujoco_embed\.html|index\.html)?\/?$/, '');
+      const url = `${proto}://${location.host}${basePath}/websockify`;
+      const rfb = new RFB(document.getElementById('screen'), url);
+      rfb.scaleViewport = true;
+      rfb.resizeSession = false;
+      rfb.viewOnly = false;
+      rfb.background = '#0C0E12';
+      rfb.addEventListener('connect', () => {
+        badge.textContent = 'MuJoCo 3.4 原生交互仿真器 · 拖拽旋转 / 滚轮缩放 / Tab 显隐面板';
+      });
+      rfb.addEventListener('disconnect', () => {
+        badge.textContent = '正在重连原生 MuJoCo 画面...';
+        setTimeout(connect, 1500);
+      });
+    }
+    connect();
+  </script>
+</head>
+<body>
+  <div id="screen"></div>
+  <div id="badge">正在连接 MuJoCo 3.4 原生交互仿真器...</div>
+</body>
+</html>

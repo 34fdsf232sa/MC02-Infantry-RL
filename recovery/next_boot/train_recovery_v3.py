@@ -1,5 +1,8 @@
 """Continuous hip and active head recovery trainer. Use --preflight for a CPU-only model check."""
 import argparse
+import sys
+from dataclasses import replace
+from contextlib import closing
 import os
 from dataclasses import asdict
 import json
@@ -16,8 +19,16 @@ CONFIG = json.loads((HERE / 'launch_config_v6_360_head.json').read_text(encoding
 def arguments(argv=None):
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument('--lane', choices=('A', 'B'), default='A')
+    pre.add_argument('--profile', choices=(CONFIG['profile'], 'v6.3_360_head'), default=CONFIG['profile'])
     known, _ = pre.parse_known_args(argv)
-    defaults = dict(CONFIG[known.lane])
+    if known.profile == CONFIG['profile']:
+        defaults = dict(CONFIG[known.lane])
+    else:
+        profile = json.loads((HERE / 'launch_config_v6_3.json').read_text())
+        defaults = dict(profile['A_native' if known.lane == 'A' else 'B_screen_and_front_back'])
+        for key in ('resume', 'guard_screen_report'):
+            if key in defaults:
+                defaults[key] = (HERE / defaults[key]).resolve()
     model = defaults.pop('model', CONFIG['model'])
     cli = argparse.ArgumentParser(description=__doc__, parents=[pre])
     cli.add_argument("--model", type=Path, default=(HERE / model).resolve())
@@ -66,7 +77,10 @@ def arguments(argv=None):
     cli.add_argument("--wm-blocks", type=int, default=8, help="Residual blocks in HIMLocoWorldModel")
 
     # Profile values override parser defaults. Explicit CLI values take precedence.
-    cli.add_argument("--profile", choices=(CONFIG['profile'],), default=CONFIG['profile'], help="preset of defaults; explicit flags still win")
+    cli.add_argument('--distill-balance-epoch', type=int, choices=(0, 1), default=0)
+    cli.add_argument('--distill-min-g', type=float, default=.8)
+    cli.add_argument('--distill-max-kl', type=float, default=.025)
+    cli.add_argument('--guard-screen-report', type=Path)
     cli.add_argument("--gamma", type=float, default=0.99, help="discount for GAE, value targets and truncation bootstrap")
     cli.add_argument("--gae-lambda", type=float, default=0.95)
     cli.add_argument("--ent-mode", choices=("legacy", "sched", "knots"), default="legacy",
@@ -111,6 +125,15 @@ def arguments(argv=None):
         cli.error(f"Unknown profile options: {unknown}")
     cli.set_defaults(**defaults)
     args = cli.parse_args(argv)
+    args.explicit = {v.split('=')[0][2:].replace('-', '_') for v in
+                     (sys.argv[1:] if argv is None else argv) if v.startswith('--')}
+    if not 0 <= args.distill_min_g <= 1 or not 0 < args.distill_max_kl <= .025:
+        cli.error('Invalid distillation thresholds')
+    if not 0 <= args.stand_blend_alpha <= 1:
+        cli.error('Expected blend alpha in [0,1]')
+    if args.profile == 'v6.3_360_head' and not args.preflight:
+        if not args.resume or args.eval_episodes != 60 or not args.guard_forensics or not args.abort_on_guard_or_solver:
+            cli.error('The guarded profile requires a parent, 60 episodes, traces and abort enabled')
     if not args.preflight and not args.out:
         cli.error("--out is required to train or evaluate")
     for group in ('hip', 'wheel', 'head'):
@@ -119,45 +142,53 @@ def arguments(argv=None):
     return args
 
 
-def evaluate(model_path, params, net, device, args, obs_rms=None):
+def resume_dynamics(args, config):
+    saved = config.get('dynamics', {})
+    for key in ('stand_blend_alpha', 'gas_spring_force'):
+        if key not in args.explicit and (key in saved or key in config):
+            setattr(args, key, saved.get(key, config.get(key)))
+
+
+def panel(model_path, params, net, device, rms, pose, seed, count, threads, mode='mean',
+          angle=90, legacy_bin=-1, out=None, collector=None):
     import torch
-    from ppo_base_v3 import atomic_json
-    results = []
-    eval_params = RecoveryDynamics(**{**asdict(params), 'curriculum': 0, 'delay_jitter': 0,
-                                      'recovery_eval': 1, 'initial_level': 4})
-    # Equal quotas prevent quick failures from dominating the test population.
-    per_pose = max(1, args.eval_episodes // len(POSES))
-    for pose in range(len(POSES)):
-        eval_params.recovery_pose = pose
-        env = RecoveryBatch(model_path, per_pose, min(args.threads, per_pose), args.seed + 1009, eval_params)
-        active = np.ones(per_pose, bool)
-        try:
-            obs = env.observe()
-            for _ in range(env.max_steps + 1):
-                inputs = torch.as_tensor(obs, dtype=torch.float32, device=device)
-                inputs = obs_rms.normalize(inputs) if obs_rms is not None else inputs
-                action = net.act_deterministic(inputs).cpu().numpy()
-                obs, _, _, done, _, _, _, info = env.step(action)
-                terminal_ids = np.flatnonzero(done)
-                for idx, env_id in enumerate(terminal_ids):
-                    if active[env_id]:
-                        results.append((
-                            pose,
-                            bool(info['success'][idx]),
-                            float(info['duration'][idx]),
-                            float(info['return'][idx]),
-                            float(info['unshaped_return'][idx]),
-                            float(info['progress_return'][idx]),
-                            float(info['discounted_return'][idx]),
-                            float(info['terminal_override_return'][idx]),
-                            float(info['rate_return'][idx]),
-                            float(info['stall_return'][idx]),
-                        ))
-                        active[env_id] = False
-                if not active.any():
-                    break
-        finally:
-            env.close()
+    from ppo_base_v3 import checked_step
+    p = replace(params, curriculum=0, delay_jitter=0, recovery_eval=1, initial_level=4,
+                recovery_pose=pose, eval_tilt_deg=0 if angle == 90 else angle,
+                eval_legacy_bin=legacy_bin)
+    rows = []
+    generator = torch.Generator(device=device).manual_seed(seed)
+    with closing(RecoveryBatch(model_path, count, min(threads, count), seed, p)) as env:
+        active = np.ones(count, bool)
+        obs = env.observe()
+        for _ in range(env.max_steps):
+            x = torch.as_tensor(obs, dtype=torch.float32, device=device)
+            if rms is not None:
+                x = rms.normalize(x)
+            mean = net.actor_mean(x)
+            if mode == 'sampled':
+                mean = mean + torch.randn(mean.shape, device=device, generator=generator) * net.log_std.clamp(
+                    net.log_std_min, net.log_std_max).exp()
+            action = mean.tanh().masked_fill(~torch.isfinite(mean), float('nan')).cpu().numpy()
+            obs, _, _, done, trunc, _, _, info = checked_step(
+                env, action, out, dict(phase='panel', pose=pose, mode=mode, seed=seed,
+                                       angle=angle, legacy_bin=legacy_bin, collector=collector),
+                abort=bool(params.guard_forensics))
+            for idx, i in enumerate(np.flatnonzero(done | trunc)):
+                if active[i]:
+                    rows.append((pose, bool(info['success'][idx]), *(float(info[k][idx]) for k in (
+                        'duration', 'return', 'unshaped_return', 'progress_return', 'discounted_return',
+                        'terminal_override_return', 'rate_return', 'stall_return')),
+                        info['episode_diagnostics'][idx], int(i)))
+                    active[i] = False
+            if not active.any():
+                break
+    if len(rows) != count:
+        raise RuntimeError('Incomplete evaluation cohort')
+    return sorted(rows, key=lambda row: row[-1])
+
+
+def summarize_panel(results, seed, alpha):
     rates = {name: {'episodes': sum(r[0] == i for r in results),
                     'success_rate': float(np.mean([r[1] for r in results if r[0] == i]))}
              for i, name in enumerate(POSES)}
@@ -173,6 +204,71 @@ def evaluate(model_path, params, net, device, args, obs_rms=None):
              'rate_return_mean': float(np.mean([r[8] for r in results])),
              'stall_return_mean': float(np.mean([r[9] for r in results])),
              'vx_err_mean': 0., 'wz_err_mean': 0., 'h_err_mean': 0., 'per_zone': {}}
+    stats.update(panel_seed=seed, mode='mean', full_difficulty=True, alpha=alpha,
+                 fallen_episodes=sum(r[0] > 0 for r in results),
+                 diagnostics=[r[-2] for r in results], candidates={})
+    return stats
+
+
+def withdrawal_probe(parent, candidate, retained):
+    losses = [name for name in retained if parent[name] - candidate[name] >= 3]
+    return dict(parent=parent, candidate=candidate, losses=losses,
+                passed=candidate[POSES[0]] >= 5 and not losses)
+
+
+def withdrawal_review(state, stats):
+    # The two panels are distinct even if a pilot is resumed between them.
+    if stats['panel_seed'] in state['seeds']:
+        return
+    if stats['episodes'] != 60 or stats['alpha'] != state['alpha']:
+        raise ValueError('Invalid withdrawal panel')
+    state['seeds'].append(stats['panel_seed'])
+    rates = stats['per_pose']
+    ok = (rates[POSES[0]]['success_rate'] >= .9 and stats['sampled'][POSES[0]] >= 5 and
+          all(rates[name]['success_rate'] >= .8 for name in state['retained']))
+    state['streak'] = state['streak'] + 1 if ok else 0
+    state['accepted'] = state['streak'] >= 2
+
+
+def evaluate(model_path, params, net, device, args, obs_rms=None, training_env=None, iteration=0):
+    from ppo_base_v3 import atomic_json
+    results = []
+    per_pose = max(1, args.eval_episodes // len(POSES))
+    enhanced = bool(params.tilt_ladder_deg or params.pose5_stage_gate)
+    seed = args.seed + 1009 + (iteration * 100 if enhanced else 0)
+    def run(pose, mode='mean', angle=90, alpha=None, offset=0):
+        p = params if alpha is None else replace(params, stand_blend_alpha=alpha)
+        return panel(model_path, p, net, device, obs_rms, pose,
+                     seed + (pose if enhanced else 0) + offset, per_pose, args.threads,
+                     mode, angle, out=args.out, collector=iteration)
+
+    for pose in range(len(POSES)):
+        results.extend(run(pose))
+    stats = summarize_panel(results, seed, params.stand_blend_alpha)
+    if enhanced:
+        stats['sampled'] = {}
+        stats['independent'] = {}
+        for pid, name in enumerate(POSES):
+            stats['sampled'][name] = sum(r[1] for r in run(pid, 'sampled'))
+            zero = run(pid, alpha=0.)
+            stats['independent'][name] = dict(successes=sum(r[1] for r in zero),
+                                               diagnostics=[r[-2] for r in zero])
+            if (training_env is None or not training_env.ladder or params.ladder_frozen
+                    or pid not in range(1, 5) or pid in training_env.cleared):
+                continue
+            angle = training_env.ladder[training_env.pose_rung[pid]]
+            row = dict(angle=angle, episodes_per_mode=per_pose)
+            for mode in ('mean', 'sampled', 'independent'):
+                trials = run(pid, 'sampled' if mode == 'sampled' else 'mean', angle,
+                             0. if mode == 'independent' else None, 20)
+                row[mode] = sum(r[1] for r in trials)
+                row[mode + '_diagnostics'] = [r[-2] for r in trials]
+            stats['candidates'][name] = row
+            if (args.lane == 'B' and pid in (1, 2) and not training_env.panel_seeds
+                    and angle != 43):
+                stats.setdefault('benchmark_43', {})[name] = {
+                    mode: sum(r[1] for r in run(pid, mode, 43, offset=40))
+                    for mode in ('mean', 'sampled')}
     atomic_json(args.out / 'recovery_evaluation.json', stats)
     return stats
 

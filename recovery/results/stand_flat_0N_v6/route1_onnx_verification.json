@@ -1,0 +1,84 @@
+{
+  "passed_count": 6,
+  "total": 6,
+  "cases": [
+    {
+      "case": "df0.80_flat_sync",
+      "z_start_m": 0.2112,
+      "max_z_m": 0.4456,
+      "survived_10s": true,
+      "guard_stops": 0,
+      "warnings": 0,
+      "stand_z_mean_m": 0.4089,
+      "stand_tilt_max_deg": 1.76,
+      "walk_vx_mean_m_s": 0.5478,
+      "walk_stagger_mean_cm": 0.006,
+      "end_z_m": 0.4195
+    },
+    {
+      "case": "df0.85_flat_d1_noise",
+      "z_start_m": 0.202,
+      "max_z_m": 0.4577,
+      "survived_10s": true,
+      "guard_stops": 0,
+      "warnings": 0,
+      "stand_z_mean_m": 0.4236,
+      "stand_tilt_max_deg": 4.49,
+      "walk_vx_mean_m_s": 0.5767,
+      "walk_stagger_mean_cm": 0.162,
+      "end_z_m": 0.4521
+    },
+    {
+      "case": "df0.85_pitch+6_d1_noise",
+      "z_start_m": 0.202,
+      "max_z_m": 0.4584,
+      "survived_10s": true,
+      "guard_stops": 0,
+      "warnings": 0,
+      "stand_z_mean_m": 0.4212,
+      "stand_tilt_max_deg": 4.11,
+      "walk_vx_mean_m_s": 0.5803,
+      "walk_stagger_mean_cm": 0.162,
+      "end_z_m": 0.4424
+    },
+    {
+      "case": "df0.85_pitch-6_d1_noise",
+      "z_start_m": 0.202,
+      "max_z_m": 0.4568,
+      "survived_10s": true,
+      "guard_stops": 0,
+      "warnings": 0,
+      "stand_z_mean_m": 0.422,
+      "stand_tilt_max_deg": 5.25,
+      "walk_vx_mean_m_s": 0.5742,
+      "walk_stagger_mean_cm": 0.126,
+      "end_z_m": 0.4474
+    },
+    {
+      "case": "df0.85_roll+4_d1_noise",
+      "z_start_m": 0.2167,
+      "max_z_m": 0.4566,
+      "survived_10s": true,
+      "guard_stops": 0,
+      "warnings": 0,
+      "stand_z_mean_m": 0.4216,
+      "stand_tilt_max_deg": 3.98,
+      "walk_vx_mean_m_s": 0.5797,
+      "walk_stagger_mean_cm": 0.141,
+      "end_z_m": 0.4473
+    },
+    {
+      "case": "df0.90_deepest_d1_noise",
+      "z_start_m": 0.1929,
+      "max_z_m": 0.4568,
+      "survived_10s": true,
+      "guard_stops": 0,
+      "warnings": 0,
+      "stand_z_mean_m": 0.4249,
+      "stand_tilt_max_deg": 4.47,
+      "walk_vx_mean_m_s": 0.5707,
+      "walk_stagger_mean_cm": 0.158,
+      "end_z_m": 0.455
+    }
+  ]
+}

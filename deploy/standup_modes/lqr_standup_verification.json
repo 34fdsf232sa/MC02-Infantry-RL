@@ -33,11 +33,17 @@
     "velocity": 0.15
   },
   "delay_definition": "seconds per direction, independent FIFO observation and torque queues",
-  "handoff_test": "Readiness, stack and first blend endpoint only. LQR continues for six seconds. No actor inference.",
+  "handoff_test": "Readiness, actor reference and stack, synthetic held action with live PD, and first blend endpoint. LQR continues for six seconds. Passive auxiliary axes. No actor inference.",
   "calibration": {
     "mass_kg": 15.988963055800001,
     "Ip_kg_m2": 0.34307521085039144,
     "stand_key_z_m": 0.4370501055401715,
+    "actor_nom_hips": [
+      0.4099213654084976,
+      -0.24506667006953584,
+      0.4099375725125332,
+      -0.24396352376926714
+    ],
     "max_abs_fk_error_by_row": [
       1.342788773472936e-05,
       2.0319384374592464e-06,
