@@ -85,6 +85,48 @@
         "pitch_kd": 0.46,
         "pitch_limit_nm": 3.91
       }
+    },
+    "rl_unified_headless": {
+      "enum": "RL_UNIFIED_HEADLESS",
+      "actor": "recovery/results/stand_flat_0N_v6_headless/actor_best.onnx",
+      "model": "balance_full_vehicle_description/simulation/chassis_only_0N_v6.xml",
+      "control_hz": 50,
+      "crouch_ramp_s": 0.9,
+      "crouch_grace_s": 1.4,
+      "crouch_hold_cmd_s": 1.2,
+      "hip_kd_factors": [0.24, 0.76],
+      "ff_factors": [0.35, 0.65],
+      "lift_cap_nm": [5, 19],
+      "lift_ramp_fraction": 0.18,
+      "cap_release_progress": 0.9,
+      "gimbal_obs_fixed": [0.0, 1.0, 0.0, 0.0],
+      "gimbal_tau_nm": [0.0, 0.0],
+      "wheel_assist": {
+        "fade_s": 0.2,
+        "pitch_sin_bias": 0.06,
+        "gains": [18, 0.55, 0.06]
+      }
+    },
+    "lqr_headless": {
+      "enum": "LQR_HEADLESS",
+      "actor": "recovery/results/stand_flat_0N_v6_headless/actor_best.onnx",
+      "model": "balance_full_vehicle_description/simulation/chassis_only_0N_v6.xml",
+      "standup_control_hz": [50, 200],
+      "actor_hz": 50,
+      "standup_delay_payload": "chassis_torque_nm[6]",
+      "walk_delay_payload": "normalized_action[6]",
+      "walk_feedback": "live_local_mit_pd",
+      "ramp_s": 1.15,
+      "delay_per_direction_s": 0,
+      "tested_delay_per_direction_s": [0, 0.02],
+      "hip_soft_limit_nm": 23.8,
+      "hip_pd": [20, 0.85],
+      "fold_pd": [25, 2],
+      "sync_pd": [24, 0.5],
+      "roll_pd": [3, 0.3],
+      "turn_gains": [0.16, 2.5, 0.08],
+      "gimbal_tau_nm": [0, 0],
+      "gimbal_hold_required_for_onnx_handoff": false
     }
   },
   "joint_and_actuator_order": [
@@ -321,5 +363,41 @@
     "blend_s": 0.2,
     "timeout_s": 2.5,
     "proposed_abort_tilt_deg": 30
+  },
+  "headless_chassis_only": {
+    "description": "0N springless chassis without gimbal_yaw_link/gimbal_pitch_link (-1.9196 kg); feed fixed gimbal obs [0, 1, 0, 0] and zero gimbal torques.",
+    "actor_nom_hips": [
+      0.4264485633551278,
+      -0.23181598381602894,
+      0.4264647705100985,
+      -0.23071283760827294
+    ],
+    "chassis_ff": [
+      6.907373484692932,
+      -7.860543311407806,
+      7.06245333153565,
+      -8.057183939105686
+    ],
+    "lqr": {
+      "mass_kg": 14.0695183231,
+      "pendulum_mass_kg": 13.5183183231,
+      "Ip_kg_m2": 0.23121797,
+      "mg4": 34.50549368740275,
+      "cx_off_m": 0.014113,
+      "cz_off_m": 0.0412,
+      "K_ascending": [
+        [-1.0000000000000673, 6.265428143834122e-13, -1.830960354783592e-12, 1.7040024273856703e-12],
+        [-3.860372124391053, 1.8788657582683144, -4.855813659035821, 4.003603707298043],
+        [-17.118179472710995, -63.959030107557304, 112.21486669779894, -87.81124387729577],
+        [-3.6936472867120385, 0.8818281911614081, -13.786324314369978, 9.522503651804692]
+      ],
+      "fk_ascending": [
+        [0.53895, -1.73178, 0.16763, 0.15619, 0.01518, 0.23177, -0.16807],
+        [0.03209, -0.02314, -0.0095, 0.00752, 0.00152, 0.00476, -0.00396],
+        [0.36097, -0.26034, -0.10685, 0.0846, 0.01707, 0.05358, -0.04453],
+        [0.00062, -0.03239, -0.00145, 0.00871, 0.00078, 0.0042, -0.00355],
+        [0.26838, -0.21717, -0.08903, 0.073, 0.01471, 0.04799, -0.03977]
+      ]
+    }
   }
 }

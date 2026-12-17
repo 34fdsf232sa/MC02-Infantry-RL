@@ -284,3 +284,19 @@ MuJoCo 4.0.0 ran **44/44 passing** six-second scenarios on `recovery/urdf_reexpo
 Closed-chain, floor-contact starts for f = 0.50, 0.70, 0.85 and 0.90 were 0.29179, 0.23833, 0.20538 and 0.19601 m. The symmetric differential is 0.65−2f, so f must stay below 0.905 for the inner guard. A level 0.187 m start was outside this tested range. The regression uses true height and velocity only for setup and evaluation. It checks the ring and first blend endpoint and keeps LQR active through 6 s. It does not establish general recovery from arbitrary postures, ONNX locomotion stability or hardware readiness.
 
 The verifier also checks the four reference angles against the training equilibrium solve, the five actor frames, the inverse action map and the local PD response to changing encoder readings under one held action. Separately, `lqr_onnx_crossover_verification.json` verifies 6/6 full 12 s MuJoCo + `onnxruntime` crossovers using `lqr_standup_controller.py`'s `actor_torque` and `gimbal_hold_pd` (including delayed/noisy `+4°` roll handing off at `2.40 s` and walking at `0.5172 m/s` with `0.195 cm` wheel stagger). The six-second offline suite focuses on standup, ring history, and blend continuity rather than hardware deployment readiness.
+
+## Headless chassis-only mode (`rl_unified_headless` / `lqr_headless`)
+
+For testing the bare 0 N chassis without the `1.92 kg` upper gimbal assembly (`balance_full_vehicle_description/simulation/chassis_only_0N_v6.xml`, total mass `14.0695 kg`, `Ip = 0.231218 kg·m²`):
+
+- **Observation & actuator channels**: Keep the 145-dim actor input schema, fix channels `19..22` (`sin(yaw), cos(yaw), 2*pitch, 0.2*dyaw`) to `[0.0f, 1.0f, 0.0f, 0.0f]`, and command `0.0` on gimbal actuators.
+- **Route 1 RL (`modes.rl_unified_headless`)**: Load `recovery/results/stand_flat_0N_v6_headless/actor_best.onnx` with `headless_chassis_only.actor_nom_hips` and `headless_chassis_only.chassis_ff` (`com_offset_rand = ±0.038 m`, `payload_mass_rand = ±1.6 kg`).
+- **Route 2 LQR (`modes.lqr_headless`)**: Pass `headless=True` to `LQRStandupController(delay=..., headless=True)` and `WalkHistory(headless=True)` (or use `headless_chassis_only.lqr` tables in C++, substituting `mg4 = 34.5055`, `cx_off = 0.014113`, `cz_off = 0.04120`, `K_HEADLESS`, `FK_HEADLESS`).
+- **C++17 headless constants**:
+
+```cpp
+inline constexpr H actorNomHeadless{0.4264485633551278, -0.23181598381602894,
+                                    0.4264647705100985, -0.23071283760827294};
+inline constexpr H ffHeadless{6.907373484692932, -7.860543311407806,
+                              7.06245333153565, -8.057183939105686};
+```

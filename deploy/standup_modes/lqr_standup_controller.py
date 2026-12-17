@@ -37,6 +37,58 @@ FK = np.array(
 )
 DFK = FK[:, 1:] * np.arange(1, 7)
 
+# Headless chassis-only constants (gimbal_yaw_link + gimbal_pitch_link removed).
+HEADLESS_MASS = 14.0695183231
+HEADLESS_PEND_MASS = 13.5183183231
+HEADLESS_IP = 0.23121797
+HEADLESS_MG4 = HEADLESS_MASS * 9.81 / 4.0
+HEADLESS_CX_OFF = 0.014113
+HEADLESS_CZ_OFF = 0.041200
+ACTOR_NOM_HEADLESS = np.array(
+    [0.4264485633551278, -0.23181598381602894, 0.4264647705100985, -0.23071283760827294]
+)
+FF_HEADLESS = np.array(
+    [6.907373484692932, -7.860543311407806, 7.06245333153565, -8.057183939105686]
+)
+FK_HEADLESS = np.array(
+    [
+        [0.53895, -1.73178, 0.16763, 0.15619, 0.01518, 0.23177, -0.16807],
+        [0.03209, -0.02314, -0.0095, 0.00752, 0.00152, 0.00476, -0.00396],
+        [0.36097, -0.26034, -0.10685, 0.0846, 0.01707, 0.05358, -0.04453],
+        [0.00062, -0.03239, -0.00145, 0.00871, 0.00078, 0.0042, -0.00355],
+        [0.26838, -0.21717, -0.08903, 0.073, 0.01471, 0.04799, -0.03977],
+    ]
+)
+DFK_HEADLESS = FK_HEADLESS[:, 1:] * np.arange(1, 7)
+K_HEADLESS = np.array(
+    [
+        [
+            -1.0000000000000673,
+            6.265428143834122e-13,
+            -1.830960354783592e-12,
+            1.7040024273856703e-12,
+        ],
+        [
+            -3.860372124391053,
+            1.8788657582683144,
+            -4.855813659035821,
+            4.003603707298043,
+        ],
+        [
+            -17.118179472710995,
+            -63.959030107557304,
+            112.21486669779894,
+            -87.81124387729577,
+        ],
+        [
+            -3.6936472867120385,
+            0.8818281911614081,
+            -13.786324314369978,
+            9.522503651804692,
+        ],
+    ]
+)
+
 
 def synthesize():
     """Rigid pendulum approximation. Input is total wheel torque.
@@ -100,19 +152,21 @@ def limits(tau, dq, dw, *, hip_soft_limit=23.8):
     return np.clip(tau, -cap, cap)
 
 
-def actor_torque(action, q, dq, dw, dh=0.0):
-    """v5 local PD endpoint. Hold the received action across live encoder ticks."""
+def actor_torque(action, q, dq, dw, dh=0.0, *, headless=False):
+    """v5/v6 local PD endpoint. Hold the received action across live encoder ticks."""
     action, q, dq, dw = (np.asarray(x, dtype=float) for x in (action, q, dq, dw))
     if (action.shape, q.shape, dq.shape, dw.shape) != ((6,), (4,), (4,), (2,)):
         raise ValueError("Invalid actor command or encoder dimensions")
     if not np.isfinite(np.r_[action, q, dq, dw, dh]).all():
         raise ValueError("Invalid actor command or encoders")
+    nom_a = ACTOR_NOM_HEADLESS if headless else ACTOR_NOM
+    ff_a = FF_HEADLESS if headless else FF
     action = np.clip(action, -1, 1)
-    target = ACTOR_NOM + 0.35 * action[:4]
+    target = nom_a + 0.35 * action[:4]
     mid = (target[::2] + target[1::2]) / 2
     half = np.clip(target[::2] - target[1::2], -1.20, 1.10) / 2
     target[::2], target[1::2] = mid + half, mid - half
-    bias = FF * np.clip(1 - 2.4 * dh, 0.70, 1.30)
+    bias = ff_a * np.clip(1 - 2.4 * dh, 0.70, 1.30)
     hip = bias + 80 * (target - q) - 2.6 * dq
     return limits(np.r_[hip, 4.2 * action[4:]], dq, dw, hip_soft_limit=26.0)
 
@@ -145,10 +199,25 @@ class LQRStandupController:
     step is a sampled torque controller. No simulation state is used.
     """
 
-    def __init__(self, ramp_s=1.15, delay=0.0):
+    def __init__(self, ramp_s=1.15, delay=0.0, headless=False):
         if ramp_s <= 0 or not 0 <= delay <= 0.020:
             raise ValueError("Invalid ramp or transport delay")
         self.delay = delay
+        self.headless = bool(headless)
+        if self.headless:
+            self._fk, self._dfk, self._k = FK_HEADLESS, DFK_HEADLESS, K_HEADLESS
+            self._mg4 = HEADLESS_MG4
+            self._cx_off, self._cz_off = HEADLESS_CX_OFF, HEADLESS_CZ_OFF
+            self._m_ratio = HEADLESS_MASS / HEADLESS_PEND_MASS
+            self._ip_scale = 1.0
+            self._m_scale = 1.0
+        else:
+            self._fk, self._dfk, self._k = FK, DFK, K
+            self._mg4 = 39.21
+            self._cx_off, self._cz_off = 0.0114, 0.0173
+            self._m_ratio = 15.988963 / 15.437763
+            self._ip_scale = 1.0
+            self._m_scale = 1.0
         self.start = self.since = None
         self.ramp_s = ramp_s
         self.elapsed = self.x = self.stable = 0.0
@@ -201,25 +270,34 @@ class LQRStandupController:
         # At startup the observation FIFO repeats the first sample.
         for prev in self.pending[max(0, round((self.delay - self.elapsed) / dt)) :]:
             f = np.clip(f, -0.08, 0.93)
-            shin, x, z, cx, cz = np.polynomial.polynomial.polyval(f, FK.T)
-            ds, dx, dz, dcx, dcz = np.polynomial.polynomial.polyval(f, DFK.T)
-            tc = np.mean(prev[:4]) + 39.21 * (0.0114 + cx + (cz + 0.0173) * (pitch + a))
-            tp = 39.21 * (cx + (cz + 0.0173) * a + cz * pitch)
-            tf = prev[:4] @ FOLD / 4 - 39.21 * dcz
+            shin, x, z, cx, cz = np.polynomial.polynomial.polyval(f, self._fk.T)
+            ds, dx, dz, dcx, dcz = np.polynomial.polynomial.polyval(f, self._dfk.T)
+            tc = np.mean(prev[:4]) + self._mg4 * (self._cx_off + cx + (cz + self._cz_off) * (pitch + a))
+            tp = self._mg4 * (cx + (cz + self._cz_off) * a + cz * pitch)
+            tf = prev[:4] @ FOLD / 4 - self._mg4 * dcz
             tw = np.mean(prev[4:])
-            tb = prev[:4] @ SIDE / 4 + 39.21 * z * b
+            tb = prev[:4] @ SIDE / 4 + self._mg4 * z * b
             ty = prev[:4] @ (SIDE * FOLD) / 4
             tr = 0.5 * (prev[4] - prev[5])
             h = dt / 0.02
             j = 0.48 + 0.48 * f * f
             wheel_coupling = 0.35 + 0.33 * f
             n = 0.082 - 0.11 * f + 0.27 * f**3
-            dpitch = h * (0.37 * (tp - tc) + 0.03 * tf - 0.015 * tw)
-            dcommon = h * (j * tc - 0.37 * tp - 0.02 * tf - wheel_coupling * tw)
-            dfold = h * (n * tf - 0.03 * tc + 0.03 * tp + 0.04 * tw)
-            dside = h * ((j - 0.30) * tb - wheel_coupling * tr)
-            dtrim = h * (n * 0.46 * ty)
-            wheel += h * (-(0.6 + 0.65 * f) * tc + (0.6 + 0.65 * f) * tp + 2 * tw)
+            dpitch = h * self._ip_scale * (0.37 * (tp - tc) + 0.03 * tf - 0.015 * tw)
+            dcommon = h * (
+                self._m_scale * j * tc
+                - self._ip_scale * 0.37 * tp
+                - 0.02 * tf
+                - self._m_scale * wheel_coupling * tw
+            )
+            dfold = h * self._m_scale * (n * tf - 0.03 * tc + 0.03 * tp + 0.04 * tw)
+            dside = h * self._m_scale * ((j - 0.30) * tb - wheel_coupling * tr)
+            dtrim = h * self._m_scale * (n * 0.46 * ty)
+            wheel += h * (
+                -(0.6 + 0.65 * f) * self._m_scale * tc
+                + (0.6 + 0.65 * f) * self._ip_scale * tp
+                + 2 * tw
+            )
             pitch += dt * (gy + 0.5 * dpitch)
             gy += dpitch
             a += dt * (da + 0.5 * dcommon)
@@ -232,14 +310,13 @@ class LQRStandupController:
             dy += dtrim
         pred = NOM + a + f * FOLD + b * SIDE + y * (SIDE * FOLD)
         dpred = da + df * FOLD + db * SIDE + dy * (SIDE * FOLD)
-        shin, x, z, cx, cz = np.polynomial.polynomial.polyval(f, FK.T)
-        ds, dx, dz, dcx, dcz = np.polynomial.polynomial.polyval(f, DFK.T)
+        shin, x, z, cx, cz = np.polynomial.polynomial.polyval(f, self._fk.T)
+        ds, dx, dz, dcx, dcz = np.polynomial.polynomial.polyval(f, self._dfk.T)
         # L0 is the effective COM lever, not the chassis origin's height.
         # Hip-fixed mass offsets do not rotate with the legs.
         L0 = (
-            ((cz + 0.0173) * cos(a) - (cx + 0.0114) * sin(a) - 0.0173)
-            * 15.988963
-            / 15.437763
+            ((cz + self._cz_off) * cos(a) - (cx + self._cx_off) * sin(a) - self._cz_off)
+            * self._m_ratio
         )
         # Convert relative wheel speed to ground speed via absolute shin
         # rate, then differentiate axle-to-base displacement in the world.
@@ -251,12 +328,12 @@ class LQRStandupController:
             + (dx * cos(angle) + dz * sin(angle)) * df
         )
         self.x += dt * (vw - 1.8 * self.x)
-        k = np.polynomial.polynomial.polyval(np.clip(L0, 0.16, 0.45), K.T)
-        theta = pitch + (cx + (cz + 0.0173) * a) / cz
+        k = np.polynomial.polynomial.polyval(np.clip(L0, 0.16, 0.45), self._k.T)
+        theta = pitch + (cx + (cz + self._cz_off) * a) / cz
         soft = np.clip((f - 0.45) / 0.35, 0.0, 1.0)
         omega = (
             gy
-            + (1 - 0.25 * soft) * da * (1 + 0.0173 / cz)
+            + (1 - 0.25 * soft) * da * (1 + self._cz_off / cz)
             + df * (dcx * cz - cx * dcz) / (cz * cz)
         )
         drive = -(0.44 - 0.08 * soft) * (k @ [self.x, vw, theta, omega])
@@ -265,8 +342,8 @@ class LQRStandupController:
         # VMC: d(m g h)/d(fold) shared between four hip motors. The
         # common torque supports the horizontal COM offset. The regulator
         # adds modal impedance, roll leveling and stagger suppression.
-        bias = 39.21 * dcz
-        common = -39.21 * (cx + 0.0114 + (cz + 0.0173) * (pitch + a))
+        bias = self._mg4 * dcz
+        common = -self._mg4 * (cx + self._cx_off + (cz + self._cz_off) * (pitch + a))
         hip = (
             bias * FOLD
             + common
@@ -301,7 +378,7 @@ class LQRStandupController:
         else:
             self.stable = self.elapsed - self.since
         # First-order wheel stagger from the two leg displacement Jacobians.
-        if gimbal is not None:
+        if gimbal is not None and not self.headless:
             q_yaw, q_pitch, dq_yaw, dq_pitch = gimbal
             tau_gimbal = gimbal_hold_pd(q_yaw, q_pitch, dq_yaw, dq_pitch, wz=gz)
         else:
@@ -330,14 +407,17 @@ class WalkHistory:
     applied chassis command and its corresponding sensors, not future torque.
     """
 
-    def __init__(self):
+    def __init__(self, headless=False):
         from collections import deque
 
+        self.headless = bool(headless)
+        self._actor_nom = ACTOR_NOM_HEADLESS if self.headless else ACTOR_NOM
+        self._ff = FF_HEADLESS if self.headless else FF
         self.frames = deque(maxlen=5)
         self.last = np.zeros(6)
 
-    def push(self, up, gyro, q, dq, dw, gimbal, command=(0.0, 0.0, 0.0)):
-        yaw, pit, dyaw = gimbal
+    def push(self, up, gyro, q, dq, dw, gimbal=(0.0, 0.0, 0.0), command=(0.0, 0.0, 0.0)):
+        yaw, pit, dyaw = (0.0, 0.0, 0.0) if self.headless else gimbal
         vx, wz, dh = command
         frame = np.r_[
             np.asarray(gyro) * 0.25,
@@ -345,7 +425,7 @@ class WalkHistory:
             vx,
             0.5 * wz,
             10 * dh,
-            np.asarray(q) - ACTOR_NOM,
+            np.asarray(q) - self._actor_nom,
             np.asarray(dq) * 0.12,
             np.asarray(dw) * 0.05,
             sin(yaw),
@@ -360,9 +440,9 @@ class WalkHistory:
         return np.concatenate(self.frames) if len(self.frames) == 5 else None
 
     def record_applied(self, tau, q, dq):
-        # Invert v5 at zero command to express stand torque as a prior action.
-        residual = (np.asarray(tau[:4]) - FF + 2.6 * np.asarray(dq)) / 80 + (
-            np.asarray(q) - ACTOR_NOM
+        # Invert v5/v6 at zero command to express stand torque as a prior action.
+        residual = (np.asarray(tau[:4]) - self._ff + 2.6 * np.asarray(dq)) / 80 + (
+            np.asarray(q) - self._actor_nom
         )
         self.last = np.clip(np.r_[residual / 0.35, np.asarray(tau[4:6]) / 4.2], -1, 1)
 

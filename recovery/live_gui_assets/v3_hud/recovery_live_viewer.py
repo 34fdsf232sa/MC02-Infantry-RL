@@ -742,6 +742,7 @@ def main():
     frames = collections.deque(maxlen=25)
     seq = 0
     ep_id = 1
+    last_torques = [0.0] * 6
     frame_dt = 1.0 / max(1.0, args.fps)
     sub_steps = max(1, round(frame_dt / env.dt))
     gpu_cache = query_nvidia_smi()
@@ -805,6 +806,12 @@ def main():
                                 inp = policy_holder["rms"].normalize(inp)
                             act = policy_holder["net"].act_deterministic(inp).numpy()
                     obs, _, _, term, trunc, _, _, info = env.step(act)
+                    if isinstance(info, dict) and "torques" in info and len(info["torques"]):
+                        last_torques = [round(float(x), 3) for x in info["torques"][0, :6]]
+                    elif isinstance(info, dict) and "motor_torque" in info and len(info["motor_torque"]):
+                        last_torques = [round(float(x), 3) for x in info["motor_torque"][0, :6]]
+                    else:
+                        last_torques = [round(float(x), 3) for x in env.controls[0, -1, env.chassis_act]]
                     if bool(term[0] or trunc[0]):
                         if stack == "full_vehicle":
                             ok = bool(info["timeout"][0]) if len(info.get("timeout", [])) else False
@@ -838,7 +845,7 @@ def main():
                 roll_deg = math.degrees(math.atan2(2.0 * (w * qx + qy * qz), 1.0 - 2.0 * (qx * qx + qy * qy)))
                 pitch_deg = math.degrees(math.asin(max(-1.0, min(1.0, 2.0 * (w * qy - qz * qx)))))
                 drift_m = math.hypot(float(d_viz.qvel[0]), float(d_viz.qvel[1]))
-                tau = [round(float(x), 3) for x in env.controls[0, -1, env.chassis_act]]
+                tau = last_torques
                 wheel_w = [round(float(d_viz.qvel[env.hv[4]]), 2), round(float(d_viz.qvel[env.hv[5]]), 2)]
                 bodies = [[round(float(v), 5) for v in (*d_viz.xpos[b], *d_viz.xquat[b])] for b in range(1, m_viz.nbody)]
 

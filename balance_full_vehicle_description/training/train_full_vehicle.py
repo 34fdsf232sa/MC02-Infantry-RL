@@ -72,6 +72,7 @@ def arguments() -> argparse.Namespace:
     cli.add_argument("--warmstart-chassis", type=Path)
     cli.add_argument("--eval-only", action="store_true")
     cli.add_argument("--export-onnx", type=Path)
+    cli.add_argument("--deadline-unix", type=float, default=0.0, help="Optional Unix timestamp to stop cleanly with final eval/checkpoint")
     cli.add_argument("--gpu-vram-target-mib", type=int, default=13500, help="Target CUDA VRAM budget in MiB for on-GPU HIMLoco replay buffer")
     cli.add_argument("--gpu-replay-capacity", type=int, default=0, help="Explicit on-GPU trajectory replay capacity (transitions)")
     cli.add_argument("--aux-world-model", action="store_true", help="Co-train 2048-wide HIMLoco privileged estimator and dynamics world model")
@@ -558,10 +559,12 @@ def main() -> None:
         prev_cfg = ckpt.get("config") or {}
         prev_ver = prev_cfg.get("env_version")
         prev_patch = prev_cfg.get("patch")
+        cur_scene_sha = hashlib.sha256(args.model.read_bytes()).hexdigest()[:16]
+        scene_changed = bool(prev_cfg.get("scene_sha256") and prev_cfg.get("scene_sha256") != cur_scene_sha)
         if "curriculum_level" in ckpt and params.curriculum:
             env.set_curriculum_level(int(ckpt["curriculum_level"]))
         if prev_patch == "v4_20guide_wheels_6dof":
-            best = float(ckpt.get("best", -1e9))
+            best = -1e9 if scene_changed else float(ckpt.get("best", -1e9))
             cur_lr = float(min(3e-4, max(3e-5, cur_lr)))
             for pg in opt.param_groups:
                 pg["lr"] = cur_lr
@@ -1047,7 +1050,8 @@ def main() -> None:
                 "sym_aug": sym_enabled,
                 "amp_fp16": use_amp,
             }
-            if iteration == 1 or iteration == start_iter + 1 or iteration % args.eval_every == 0 or step >= args.steps:
+            deadline_hit = bool(args.deadline_unix > 0.0 and time.time() >= args.deadline_unix)
+            if iteration == 1 or iteration == start_iter + 1 or iteration % args.eval_every == 0 or step >= args.steps or deadline_hit:
                 ev = evaluate(args.model, params, net, device, args, obs_rms)
                 stats["evaluation"] = ev
                 stats.update({k: v for k, v in ev.items() if k.startswith("eval_crouch_")})
@@ -1082,6 +1086,8 @@ def main() -> None:
             with (args.out / "metrics.jsonl").open("a", encoding="utf-8") as f:
                 f.write(json.dumps(stats) + "\n")
             print(json.dumps(stats), flush=True)
+            if deadline_hit:
+                break
     finally:
         env.close()
 

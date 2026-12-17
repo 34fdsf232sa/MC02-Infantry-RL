@@ -341,7 +341,7 @@ class FullVehicleBalanceBatch:
         mj.mj_getState(m, ref, self.initial, self.state_type)
 
         self.gimbal_ff = np.array(m.key_ctrl[self.key, self.gimbal_act], copy=True) * self.gimbal_gain
-        if self.scene.name == "recovery_0N_springless_v3.xml":
+        if self.scene.name in ("recovery_0N_springless_v3.xml", "chassis_only_0N_v6.xml"):
             if p.gas_spring_force != 0.0 or m.ntendon:
                 raise ValueError("Expected springless v3 model and zero gas spring force")
             ref, tau, _ = springless_equilibrium(m)

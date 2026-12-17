@@ -598,15 +598,17 @@ setTimeout(function () {
   }
 
   let metricsPollToken = 0;
+  let metricsTimer = null;
   async function pollMetrics(immediate) {
     if (stopped) return;
+    if (metricsTimer) { clearTimeout(metricsTimer); metricsTimer = null; }
     const token = ++metricsPollToken;
     const reqRel = CFG.metricsRel;
     try {
       const r = await fetch(`${URLS.metrics}?t=${Date.now()}`, { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const txt = await r.text();
-      if (reqRel !== CFG.metricsRel) return;
+      if (reqRel !== CFG.metricsRel || token !== metricsPollToken) return;
       const rows = [];
       for (const line of txt.split('\n')) {
         const s = line.trim();
@@ -631,7 +633,7 @@ setTimeout(function () {
         M.feed.msg = `metrics.jsonl 不可用（${e.message || e}）`;
       }
     }
-    if (!stopped && !immediate && token === metricsPollToken) later(() => pollMetrics(false), 10000);
+    if (!stopped && token === metricsPollToken) metricsTimer = later(() => pollMetrics(false), 10000);
   }
 
   // ---------------------------------------------------------------- view modes + Web fullscreen
@@ -708,8 +710,9 @@ setTimeout(function () {
     const xx = x * x, yy = y * y, zz = z * z, xy = x * y, xz = x * z, yz = y * z, wx = w * x, wy = w * y, wz = w * z;
     return new Float32Array([(1 - 2 * (yy + zz)) * sx, 2 * (xy + wz) * sx, 2 * (xz - wy) * sx, 0, 2 * (xy - wz) * sy, (1 - 2 * (xx + zz)) * sy, 2 * (yz + wx) * sy, 0, 2 * (xz + wy) * sz, 2 * (yz - wx) * sz, (1 - 2 * (xx + yy)) * sz, 0, px, py, pz, 1]);
   }
-  let meshProg = null, groundProg = null, gVao = null, boxMesh = null, arrowMesh = null;
-  if (gl) {
+  let meshProg = null, groundProg = null, gVao = null, boxMesh = null, arrowMesh = null, glReady = false;
+  function initGL() {
+    if (!gl || gl.isContextLost()) { glReady = false; return; }
     const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
     const prog = (v, f) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, v)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, f)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; };
     meshProg = prog(`#version 300 es
@@ -749,6 +752,14 @@ setTimeout(function () {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-30, -30, 0, 30, -30, 0, 30, 30, 0, -30, -30, 0, 30, 30, 0, -30, 30, 0]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     boxMesh = makeBox(); arrowMesh = makeArrow();
+    glReady = true;
+  }
+  if (gl) {
+    initGL();
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); glReady = false; setText('cad-status', '3D WebGL 上下文待恢复…'); });
+    canvas.addEventListener('webglcontextrestored', () => {
+      initGL(); loadedMeshPrefix = ''; loadedBodyKey = ''; setText('cad-status', ''); loadTerrain(); loadMeshes();
+    });
   } else { setText('cad-status', 'WebGL2 不可用'); }
   function upload(pos, norm) {
     const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
@@ -882,7 +893,10 @@ setTimeout(function () {
     const all = ser.flatMap((s) => s.ys); const xs = ser.flatMap((s) => s.pts.map((p) => p[0]));
     const vEl = $(`${id}-v`);
     if (all.length < 2) { ctx.fillStyle = P.ink3; ctx.font = '11.5px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('等待数据', pad.l + pw / 2, pad.t + ph / 2); vEl.textContent = '--'; return; }
-    const R = rangeOf(all, sp.ref, sp.fixed); const x0 = 0, x1 = Math.max(...xs, 1);
+    const R = rangeOf(all, sp.ref, sp.fixed);
+    const minX = Math.min(...xs), maxX = Math.max(...xs, 1);
+    const x0 = (xs.length > 1 && minX > 0.25 * maxX) ? Math.floor(minX / 1e6) * 1e6 : 0;
+    const x1 = Math.max(maxX, x0 + 1);
     const X = (s) => pad.l + (s - x0) / (x1 - x0) * pw, Y = (v) => pad.t + ph * (1 - (v - R.lo) / (R.hi - R.lo));
     ctx.font = `10px ${MONO}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     for (let i = 0; i <= 2; i++) {
@@ -890,7 +904,7 @@ setTimeout(function () {
       ctx.strokeStyle = P.grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + pw, y); ctx.stroke();
       ctx.fillStyle = P.ink3; ctx.fillText(sp.pct ? `${Math.round(v * 100)}%` : (Math.abs(R.hi - R.lo) < 20 ? v.toFixed(1) : v.toFixed(0)), pad.l + pw + 6, y);
     }
-    ctx.textBaseline = 'alphabetic'; ctx.fillStyle = P.ink3; ctx.textAlign = 'left'; ctx.fillText('0', pad.l, h - 2);
+    ctx.textBaseline = 'alphabetic'; ctx.fillStyle = P.ink3; ctx.textAlign = 'left'; ctx.fillText(x0 > 0 ? `${(x0 / 1e6).toFixed(1)}M` : '0', pad.l, h - 2);
     ctx.textAlign = 'right'; ctx.fillText(`${(x1 / 1e6).toFixed(1)}M`, pad.l + pw, h - 2);
     if (sp.ref != null) { const y = Math.round(Y(sp.ref)) + 0.5; ctx.strokeStyle = P.line; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + pw, y); ctx.stroke(); ctx.setLineDash([]); }
     for (const s of ser) {
@@ -1074,6 +1088,7 @@ setTimeout(function () {
   const bgTick = setInterval(() => { if (!stopped && performance.now() - lastRaf > 400) step(performance.now()); }, 250);
 
   function drawGL(frame, dt) {
+    if (!gl || !glReady || gl.isContextLost()) return;
     const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
     gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(BGc[0], BGc[1], BGc[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
@@ -1120,6 +1135,8 @@ setTimeout(function () {
 
   function redrawAll() { drawCharts(); renderEval(); }
   const ro = new ResizeObserver(() => { if (!stopped) redrawAll(); }); ro.observe(root);
+  const onVis = () => { if (!document.hidden && !stopped) { redrawAll(); if (gl && !gl.isContextLost() && !glReady) { initGL(); loadedMeshPrefix = ''; loadedBodyKey = ''; loadTerrain(); loadMeshes(); } } };
+  document.addEventListener('visibilitychange', onVis);
 
   setView(viewMode);
   pollRunsAndConfig();
@@ -1130,6 +1147,7 @@ setTimeout(function () {
   window.__rlLiveDestroy = () => {
     stopped = true; timers.forEach(clearTimeout); clearInterval(bgTick); try { ro.disconnect(); } catch (_) {} cancelAnimationFrame(rafId);
     window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); window.removeEventListener('keydown', onEsc);
+    document.removeEventListener('visibilitychange', onVis);
     root.remove(); style.remove();
   };
 })();
