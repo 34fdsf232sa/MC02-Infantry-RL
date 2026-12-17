@@ -159,6 +159,7 @@ class RecoveryDynamics(FullVehicleDynamics):
     pose5_stage_gate: int = 0
     tilt_ladder_deg: str = ''
     ladder_init_rung: int = 0
+    ladder_init_angles: str = ''
     ladder_rehearsal: str = ''
     ladder_frozen: int = 0
     guard_forensics: int = 0
@@ -321,6 +322,12 @@ class RecoveryBatch:
         self.width = self.nb if self.ladder else NB
         self.pose_rung = np.zeros(6, int)
         self.pose_rung[1:5] = p.ladder_init_rung
+        if self.ladder and p.ladder_init_angles:
+            angs = tuple(map(float, p.ladder_init_angles.split(',')))
+            if len(angs) != 4 or any(a not in self.ladder for a in angs):
+                raise ValueError('Expected 4 ladder_init_angles present in tilt_ladder_deg')
+            for pid, a in enumerate(angs, 1):
+                self.pose_rung[pid] = self.ladder.index(a)
         self.cleared = set(map(int, filter(None, p.ladder_rehearsal.split(','))))
         if not self.cleared <= {1, 2, 3, 4}:
             raise ValueError('Rehearsal directions must be poses 1..4')
@@ -592,10 +599,11 @@ class RecoveryBatch:
                 'fallen_success_total', 'fallen_full_success_total', 'last_eval_rec', 'stage',
                 '_stage_up', '_stage_down', 'diagnostics')
         return dict(values={k: getattr(self, k) for k in keys}, rng=self.rng.bit_generator.state,
-                    initial=self.params.tilt_ladder_deg, force=self.force)
+                    initial=self.params.tilt_ladder_deg, init_angles=self.params.ladder_init_angles,
+                    force=self.force)
 
     def restore_curriculum(self, state):
-        if state and state['initial'] == self.params.tilt_ladder_deg:
+        if state and state['initial'] == self.params.tilt_ladder_deg and state.get('init_angles', '') == self.params.ladder_init_angles:
             old = self.ladder
             for k, v in state['values'].items():
                 setattr(self, k, v)
@@ -1189,6 +1197,11 @@ class RecoveryBatch:
 
         overflow = np.maximum(excess(self.q), excess(states[:, :, 1:1 + self.m.nq]).max(1))
         guard = overflow >= p.hip_diff_guard_margin - 1e-12
+        lo_g = p.hip_diff_min - p.hip_diff_guard_margin
+        hi_g = p.hip_diff_max + p.hip_diff_guard_margin
+        all_q = np.concatenate((self.q[:, None, :], states[:, :, 1:1 + self.m.nq]), axis=1)
+        all_d = all_q[..., self.hq[:4:2]] - all_q[..., self.hq[1:4:2]]
+        self.last_substep_min_clr = np.minimum(all_d - lo_g, hi_g - all_d).min(axis=(0, 1))
         self.state = np.ascontiguousarray(states[:, -1])
         self.age += 1
         self.ep_steps += 1
@@ -1273,7 +1286,8 @@ class RecoveryBatch:
                 'stand_blend_g': g,
                 'head_push_contact': self.head_contact & (up < .8), 'torques': torques,
                 'solver_error': solver_error, 'differential_stop': guard, 'stall_stop': stall_fail,
-                'hip_torque_mean_nm': float(np.abs(torques[:, :4]).mean()), 'hip_torque_max_nm': float(np.abs(torques[:, :4]).max())}
+                'hip_torque_mean_nm': float(np.abs(torques[:, :4]).mean()), 'hip_torque_max_nm': float(np.abs(torques[:, :4]).max()),
+                'min_diff_clearance': self.last_substep_min_clr.tolist()}
         info['applied_command'] = self.action_hist[:, 0].copy()
         self.pose_steps += np.bincount(self.pose_id, minlength=6)
         self.pose_completed += np.bincount(self.pose_id[terminal], minlength=6)
