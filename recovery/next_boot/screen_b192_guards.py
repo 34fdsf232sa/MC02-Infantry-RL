@@ -68,10 +68,12 @@ def screen(args, report):
     if params.stand_blend_alpha != .9 or params.tilt_ladder_deg or params.pose_reset_probs:
         raise ValueError('Expected original assisted reset settings')
     params.guard_forensics = 1
+    params.substep_feedback = args.substep_feedback
     row, bins = load_mix(args.metrics or args.checkpoint.with_name('metrics.jsonl'), ck['iteration'])
     report.update(collector=ck['iteration'], obs_norm=cfg['obs_norm'], hardest_bins=bins,
                   mix_source='Logged B192 cell counts and rounded EMA', stress=[], lateral={},
-                  frozen_updates=0, original_cause='unknown', optimizer_steps=0)
+                  frozen_updates=0, original_cause='unknown', optimizer_steps=0,
+                  substep_feedback=args.substep_feedback)
     with torch.inference_mode():
         for mode in ('mean', 'sampled'):
             for pid in range(1, 5):
@@ -118,6 +120,7 @@ def main():
     cli.add_argument('--device', default='cuda')
     cli.add_argument('--threads', type=int, default=14)
     cli.add_argument('--seed', type=int, default=631901)
+    cli.add_argument('--substep-feedback', type=int, choices=(0, 1), default=0)
     args = cli.parse_args()
     if args.replay:
         records = json.loads(args.replay.read_text())['guard_forensic_traces']

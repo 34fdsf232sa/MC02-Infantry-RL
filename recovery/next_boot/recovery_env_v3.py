@@ -103,6 +103,7 @@ class RecoveryDynamics(FullVehicleDynamics):
     hip_diff_min: float = -1.10
     hip_diff_max: float = 1.00
     hip_diff_guard_margin: float = 0.26
+    substep_feedback: int = 0
     head_pitch_linkage: float = 1.0
     train_ang_tol: float = 0.8
     train_hold_s: float = 0.0
@@ -940,33 +941,43 @@ class RecoveryBatch:
                 + p.pb_w_h * np.clip(height / self.z0, 0.0, 1.1)
                 + p.pb_w_c * contact)
 
+    def _diff_hip_torques(self, mid_tau, target, ff_term):
+        p = self.params
+        hips = self.q[:, self.hq[:4]].reshape(-1, 2, 2)
+        diff = hips[:, :, 0] - hips[:, :, 1]
+        speed = self.v[:, self.hv[:4]]
+        rate = speed[:, 0::2] - speed[:, 1::2]
+        diff_tau = .5 * (p.hip_diff_kp * (target - diff) - p.hip_diff_kd * rate)
+        # Start braking before an outward-moving linkage reaches the soft limit.
+        predicted = diff + 1.5 * self.dt * rate
+        diff_tau += p.hip_kp * (np.clip(predicted, p.hip_diff_min, p.hip_diff_max) - predicted)
+        tau = np.stack((mid_tau + diff_tau, mid_tau - diff_tau), 2).reshape(-1, 4)
+        tau += ff_term
+        # Back EMF derates driving torque. Braking retains the current-limited torque.
+        cap = p.hip_limit * p.hip_efficiency * self.motor_scale[:, :4] * np.clip(
+            1 - np.sign(tau) * speed / p.hip_speed_limit, 0, 1)
+        return tau, np.clip(tau, -cap, cap)
+
     def torques(self, action):
         p = self.params
         action = np.clip(action, -1., 1.)
         up = up_in_body(self.q[:, 3:7])[:, 2]
         hips = self.q[:, self.hq[:4]].reshape(-1, 2, 2)
         q_mid = hips.mean(2)
-        diff = hips[:, :, 0] - hips[:, :, 1]
         speed = self.v[:, self.hv]
-        front, rear = speed[:, :4:2], speed[:, 1:4:2]
-        v_mid = 0.5 * (front + rear)
+        v_mid = 0.5 * (speed[:, :4:2] + speed[:, 1:4:2])
         # Periodic restoring torque around nominal standing mid without blocking 360-deg turns.
         bias = 0.225 * np.tanh(np.sin(q_mid - self.nom_mid) / 0.225)
         mid_tau = p.hip_kp * (p.hip_mid_delta_max * action[:, :4:2] - bias) - p.hip_kd * v_mid
         d_act = action[:, 1:4:2]
         target = np.clip(0.65 + 0.35 * d_act - 1.40 * np.minimum(d_act, 0.0) ** 2,
                          p.hip_diff_min, p.hip_diff_max)
-        rate = front - rear
-        diff_tau = .5 * (p.hip_diff_kp * (target - diff) - p.hip_diff_kd * rate)
-        # Start braking before an outward-moving linkage reaches the soft limit.
-        predicted = diff + 1.5 * self.dt * rate
-        diff_tau += p.hip_kp * (np.clip(predicted, p.hip_diff_min, p.hip_diff_max) - predicted)
         gate = np.clip((up - .65) / .25, 0., 1.)
-        tau = np.stack((mid_tau + diff_tau, mid_tau - diff_tau), 2).reshape(-1, 4)
-        tau += gate[:, None] * self.chassis_ff[:4]
-        # Back EMF derates driving torque. Braking retains the current-limited torque.
-        cap = p.hip_limit * p.hip_efficiency * self.motor_scale[:, :4] * np.clip(
-            1 - np.sign(tau) * speed[:, :4] / p.hip_speed_limit, 0, 1)
+        ff_term = gate[:, None] * self.chassis_ff[:4]
+        self._last_mid_tau = mid_tau
+        self._last_diff_target = target
+        self._last_ff_term = ff_term
+        tau, hip_applied = self._diff_hip_torques(mid_tau, target, ff_term)
         wheel_cap = min(4.2, p.wheel_output_limit, p.wheel_rotor_limit * p.wheel_ratio * p.wheel_efficiency)
         wheel_cap *= np.clip(1 - np.abs(speed[:, 4:]) / p.wheel_no_load_speed, 0., 1.)
         wheels = np.clip(p.wheel_output_limit * action[:, 4:6] * self.motor_scale[:, 4:6], -wheel_cap, wheel_cap)
@@ -975,7 +986,7 @@ class RecoveryBatch:
             self.requested = np.column_stack((tau, p.wheel_output_limit * action[:, 4:6] *
                                                self.motor_scale[:, 4:6], self.requested_head))
             self.diff_target = target
-        return np.column_stack((np.clip(tau, -cap, cap), wheels, head))
+        return np.column_stack((hip_applied, wheels, head))
 
     def _reward(self, up, height, lin_speed, angular_speed, stable, raw, torques, overflow,
                 prev_action=None, had_prev=None, terminal_zero_phi=None):
@@ -1149,11 +1160,28 @@ class RecoveryBatch:
         self.action_hist[:, :-1] = self.action_hist[:, 1:]
         self.action_hist[:, -1] = cmd
         torques = self.torques(self.action_hist[:, 0])
-        self.controls.fill(0)
-        self.controls[:, :, self.act] = torques[:, None]
-        self.controls[:, :, self.spring_act] = self.force
-        old_time = self.state[:, 0].copy()
-        states, _ = self.pool.rollout(self.models, self.data, self.state, self.controls)
+        if not p.substep_feedback:
+            self.controls.fill(0)
+            self.controls[:, :, self.act] = torques[:, None]
+            self.controls[:, :, self.spring_act] = self.force
+            old_time = self.state[:, 0].copy()
+            states, _ = self.pool.rollout(self.models, self.data, self.state, self.controls)
+        else:
+            saved_state = self.state.copy()
+            old_time = saved_state[:, 0].copy()
+            sub_ctrl = np.zeros((self.n, 1, self.m.nu))
+            sub_ctrl[:, 0, self.act] = torques
+            sub_ctrl[:, 0, self.spring_act] = self.force
+            states = np.empty((self.n, self.nsub, self.state.shape[1]), dtype=self.state.dtype)
+            for sub in range(self.nsub):
+                if sub:
+                    _, hip_applied = self._diff_hip_torques(
+                        self._last_mid_tau, self._last_diff_target, self._last_ff_term)
+                    sub_ctrl[:, 0, self.act[:4]] = hip_applied
+                sub_out, _ = self.pool.rollout(self.models, self.data, self.state, sub_ctrl)
+                states[:, sub] = sub_out[:, 0]
+                self.state = np.ascontiguousarray(sub_out[:, 0])
+            self.state = saved_state
         # Inspect the whole control interval, including the initial condition.
         def excess(q):
             diff = q[..., self.hq[:4:2]] - q[..., self.hq[1:4:2]]

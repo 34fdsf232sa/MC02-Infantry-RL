@@ -792,6 +792,10 @@ def main(args, evaluate):
             cur_lr = float(lr_knots[0][1])
             for pg in opt.param_groups:
                 pg["lr"] = cur_lr
+        elif args.lr_mode == "klcap":
+            cur_lr = float(min(cur_lr, args.lr_cap_abs, args.lr_cap_mult * float(args.lr)))
+            for pg in opt.param_groups:
+                pg["lr"] = cur_lr
         for _sig in (signal.SIGINT, getattr(signal, "SIGTERM", signal.SIGINT)):
             try:
                 signal.signal(_sig, _on_signal)
